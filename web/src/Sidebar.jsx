@@ -1,4 +1,5 @@
 import React from 'react'
+import { agentState, agentApp } from './spaces.js'
 
 const STATUS_COLOR = {
   working: 'var(--working)',
@@ -6,134 +7,81 @@ const STATUS_COLOR = {
   done: 'var(--done)',
   idle: 'var(--idle)',
   unknown: 'var(--unknown)',
+  finished: 'var(--dim)',
 }
 
-function statusOf(t) {
-  if (t.state !== 'live') return 'idle'
-  return t.status || 'unknown'
-}
-
-function label(t) {
-  return t.name || t.agent || (t.argv && t.argv[0] && t.argv[0].split('/').pop()) || t.address
-}
-
-function cwdShort(cwd) {
-  if (!cwd) return ''
-  const parts = cwd.replace(/\/+$/, '').split('/')
-  return parts[parts.length - 1] || cwd
-}
-
-export default function Sidebar({ terminals, selected, onSelect, onNew, onKill, connected }) {
-  const live = terminals.filter(t => t.state === 'live')
-  const finished = terminals.filter(t => t.state !== 'live')
+export default function Sidebar({ spaces, currentSpace, onSelectSpace, onNew, onKill, connected }) {
+  // agents summary across all terminals (like the GUI's "Agents 3 / Idle 3")
+  const all = spaces.flatMap(sp => sp.terminals)
+  const live = all.filter(t => t.state === 'live')
+  const idleCount = live.filter(t => ['idle', 'unknown'].includes(agentState(t))).length
 
   return (
     <aside style={{
-      width: 264, minWidth: 264, background: 'var(--card)',
+      width: 236, minWidth: 236, background: 'var(--card)',
       borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column',
     }}>
-      <header style={{ padding: '16px 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <HerdrMark />
-          <span style={{ fontWeight: 600, fontSize: 15 }}>herdr</span>
-          <span style={{ fontSize: 11, color: 'var(--dim)', fontWeight: 400 }}>core</span>
+      {/* search / run bar */}
+      <div style={{ padding: '12px 12px 10px' }}>
+        <button onClick={onNew} style={{
+          width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
+          background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8,
+          color: 'var(--dim)', fontSize: 13,
+        }}>
+          <SearchIcon /> Search or run
+        </button>
+      </div>
+
+      {/* Spaces */}
+      <SectionLabel>Spaces</SectionLabel>
+      <div style={{ padding: '0 8px' }}>
+        {spaces.map(sp => {
+          const active = currentSpace && sp.key === currentSpace.key
+          const hasLive = sp.terminals.some(t => t.state === 'live')
+          return (
+            <button key={sp.key} onClick={() => onSelectSpace(sp.key)}
+              style={{
+                width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px',
+                borderRadius: 8, border: 'none', marginBottom: 2, textAlign: 'left',
+                background: active ? 'var(--raised)' : 'transparent', cursor: 'pointer',
+              }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: hasLive ? 'var(--accent)' : 'var(--dim)', flexShrink: 0 }} />
+              <span style={{ fontSize: 13, fontWeight: active ? 500 : 400, color: active ? 'var(--fg)' : 'var(--mute)' }}>
+                {sp.name}
+              </span>
+              <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--dim)' }}>{sp.terminals.length}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Agents summary */}
+      <div style={{ marginTop: 'auto', padding: '12px 16px', borderTop: '1px solid var(--line)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--mute)', marginBottom: 4 }}>
+          Agents <span style={{ color: 'var(--dim)' }}>{live.length}</span>
         </div>
-        <button onClick={onNew} title="New terminal" style={newBtn}>+</button>
-      </header>
-
-      <div style={{ padding: '0 16px 8px', fontSize: 11, color: connected ? 'var(--done)' : 'var(--danger)', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Dot color={connected ? 'var(--done)' : 'var(--danger)'} />
-        {connected ? 'connected' : 'disconnected'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--dim)' }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', border: '1px solid var(--dim)' }} />
+          Idle <span>{idleCount}</span>
+        </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 8px' }}>
-        {live.length === 0 && (
-          <div style={{ padding: 16, color: 'var(--dim)', fontSize: 13, textAlign: 'center' }}>No live terminals</div>
-        )}
-        {live.map(t => (
-          <TermRow key={t.address} t={t} selected={selected === t.address} onSelect={onSelect} onKill={onKill} />
-        ))}
-        {finished.length > 0 && (
-          <>
-            <div style={{ padding: '12px 8px 4px', fontSize: 11, color: 'var(--dim)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-              Finished
-            </div>
-            {finished.map(t => (
-              <TermRow key={t.address} t={t} selected={selected === t.address} onSelect={onSelect} onKill={onKill} dim />
-            ))}
-          </>
-        )}
-      </div>
-
-      <footer style={{ padding: '10px 16px', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--dim)' }}>
-        {live.length} live · {terminals.length} total
+      <footer style={{ padding: '10px 16px', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? 'var(--done)' : 'var(--danger)' }} />
+        {connected ? 'This computer' : 'disconnected'}
       </footer>
     </aside>
   )
 }
 
-function TermRow({ t, selected, onSelect, onKill, dim }) {
-  const st = statusOf(t)
-  return (
-    <div
-      onClick={() => onSelect(t.address)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px',
-        borderRadius: 8, cursor: 'pointer', marginBottom: 2,
-        background: selected ? 'var(--raised)' : 'transparent',
-        border: selected ? '1px solid var(--line)' : '1px solid transparent',
-        opacity: dim ? 0.5 : 1,
-      }}
-      onMouseEnter={e => { if (!selected) e.currentTarget.style.background = 'var(--raised)' }}
-      onMouseLeave={e => { if (!selected) e.currentTarget.style.background = 'transparent' }}
-    >
-      <Dot color={STATUS_COLOR[st]} pulse={st === 'working'} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {label(t)}
-        </div>
-        <div className="mono" style={{ fontSize: 11, color: 'var(--dim)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {t.address}{t.cwd ? ` · ${cwdShort(t.cwd)}` : ''}
-        </div>
-      </div>
-      <button
-        onClick={e => { e.stopPropagation(); onKill(t.address) }}
-        title="Kill terminal"
-        style={{ background: 'none', border: 'none', color: 'var(--dim)', fontSize: 15, padding: '0 2px', lineHeight: 1 }}
-        onMouseEnter={e => e.currentTarget.style.color = 'var(--danger)'}
-        onMouseLeave={e => e.currentTarget.style.color = 'var(--dim)'}
-      >×</button>
-    </div>
-  )
+function SectionLabel({ children }) {
+  return <div style={{ padding: '6px 16px', fontSize: 11, color: 'var(--dim)', textTransform: 'uppercase', letterSpacing: 0.6 }}>{children}</div>
 }
 
-function Dot({ color, pulse }) {
+function SearchIcon() {
   return (
-    <span style={{
-      width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0,
-      animation: pulse ? 'hcw-pulse 1.2s ease-in-out infinite' : 'none',
-    }} />
-  )
-}
-
-function HerdrMark() {
-  return (
-    <svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <rect x={2} y={2} width={20} height={20} rx={5} fill="var(--amber)" />
-      <path d="M8 8v8M8 12h4M12 8v8" stroke="#0e0f11" strokeWidth={1.6} strokeLinecap="round" />
+    <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+      <circle cx={11} cy={11} r={7} /><path d="m20 20-3.5-3.5" />
     </svg>
   )
-}
-
-const newBtn = {
-  background: 'var(--raised)', border: '1px solid var(--line)', color: 'var(--fg)',
-  width: 26, height: 26, borderRadius: 7, fontSize: 17, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-}
-
-// pulse keyframes injected once
-if (typeof document !== 'undefined' && !document.getElementById('hcw-kf')) {
-  const s = document.createElement('style')
-  s.id = 'hcw-kf'
-  s.textContent = '@keyframes hcw-pulse{0%,100%{opacity:1}50%{opacity:0.35}}'
-  document.head.appendChild(s)
 }

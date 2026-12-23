@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 
-export default function TerminalView({ terminal: t }) {
+export default function TerminalView({ terminal: t, tabName }) {
   const containerRef = useRef(null)
   const termRef = useRef(null)
   const wsRef = useRef(null)
@@ -122,11 +122,11 @@ export default function TerminalView({ terminal: t }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <header style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px',
-        borderBottom: '1px solid var(--line)', background: 'var(--card)',
+        display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px',
+        borderBottom: '1px solid var(--line)', background: 'var(--card)', minHeight: 36,
       }}>
-        <span className="mono" style={{ fontSize: 13, color: 'var(--mute)' }}>{t.address}</span>
-        <span style={{ fontWeight: 500, fontSize: 14 }}>{t.name || t.agent || t.address}</span>
+        <AppIcon app={t.status?.app || t.agent} />
+        <span style={{ fontWeight: 500, fontSize: 13 }}>{t.title || tabName || t.name || t.address}</span>
         <span style={{ fontSize: 12, color: 'var(--dim)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="mono">
           {t.cwd}
         </span>
@@ -164,6 +164,11 @@ function KeyBtn({ label, onClick }) {
       borderRadius: 6, padding: '6px 9px', fontSize: 12, fontFamily: 'Geist Mono, monospace', flexShrink: 0,
     }}>{label}</button>
   )
+}
+
+function AppIcon({ app }) {
+  const color = { pi: '#b4befe', claude: '#e8912a', codex: '#a6e3a1', hermes: '#cba6f7' }[(app || '').toLowerCase()] || 'var(--dim)'
+  return <span style={{ width: 8, height: 8, borderRadius: 2, background: color, flexShrink: 0 }} />
 }
 
 function StatusPill({ status }) {
