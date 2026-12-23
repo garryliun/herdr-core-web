@@ -12,7 +12,7 @@ herdr-core runs your programs in terminals that never die — close the window, 
 - **Official new-tab dropdown** with terminal, installed agents (including number shortcuts), and new space. Agent detection uses the desktop app's `programs.json` and the user's login shell.
 - **Shared read notifications**: viewing an agent writes `herdr.seen=<turn>`, clearing its done state on desktop, mobile, and web.
 - **Command palette and place picker** with the desktop app's commands, groups, fuzzy ranking, recents, and macOS shortcuts. `⌘⇧P` opens commands; `⌘P` jumps between spaces/tabs.
-- **Desktop shortcuts** for tabs (`⌃T`, `⌃⇧W`, `⌘1…9`), spaces (`⌃⇧N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline. The browser-safe Ctrl shortcuts avoid reserved ⌘T/⌘W/⌘N browser actions.
+- **Desktop shortcuts** for tabs (`⌃T`, `⌃W`, `⌘1…9`), spaces (`⌃N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline. The Ctrl web shortcuts take precedence over terminal readline editing.
 - **Resizable sidebar and split dividers**, with widths and per-tab pane layouts persisted locally.
 - **Launch** programs (`hc run`) from a quick modal with presets.
 - **Kill / remove** terminals from the sidebar.

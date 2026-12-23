@@ -353,9 +353,9 @@ function shortcutFor(e) {
   const inTerminal = e.target?.closest?.('.xterm')
   const map = {
     'cmd-shift-p': 'app.palette', 'cmd-p': 'app.picker',
-    'cmd-t': 'tab.new', 'ctrl-t': 'tab.new', 'cmd-w': 'tab.close', 'ctrl-shift-w': 'tab.close', 'f2': 'tab.rename',
+    'cmd-t': 'tab.new', 'ctrl-t': 'tab.new', 'cmd-w': 'tab.close', 'ctrl-w': 'tab.close', 'ctrl-shift-w': 'tab.close', 'f2': 'tab.rename',
     'ctrl-tab': 'tab.next', 'ctrl-shift-tab': 'tab.prev', 'cmd-shift-]': 'tab.next', 'cmd-shift-[': 'tab.prev',
-    'cmd-n': 'space.new', 'ctrl-shift-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
+    'cmd-n': 'space.new', 'ctrl-n': 'space.new', 'ctrl-shift-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
     'cmd-]': 'agent.next', 'cmd-[': 'agent.prev',
     'cmd-d': 'pane.split:right', 'cmd-shift-d': 'pane.split:down', 'cmd-shift-w': 'pane.close', 'cmd-shift-enter': 'pane.zoom',
     'cmd-alt-arrowleft': 'pane.go:left', 'cmd-alt-arrowright': 'pane.go:right', 'cmd-alt-arrowup': 'pane.go:up', 'cmd-alt-arrowdown': 'pane.go:down',
@@ -422,7 +422,7 @@ function NewTerminalModal({ onLaunch, onClose }) {
 function HelpModal({ onClose }) {
   const groups = [
     ['General', [['⌘⇧P', 'Command palette'], ['⌘P', 'Go to space or tab'], ['⌘B', 'Toggle sidebar'], ['⌘/', 'This help']]],
-    ['Tabs & spaces', [['⌃T / ⌃⇧W', 'New / close tab (browser-safe alternatives to ⌘T / ⌘W)'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
+    ['Tabs & spaces', [['⌃T / ⌃W', 'New / close tab (web shortcuts; these take precedence over terminal editing)'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
     ['Panes & agents', [['⌘D / ⌘⇧D', 'Split right / down'], ['⌘⇧W', 'Close pane'], ['⌘⇧↩', 'Zoom pane'], ['⌘⌥ arrows', 'Focus pane'], ['⌘] / ⌘[', 'Next / previous agent']]],
   ]
   return <div style={overlay} onClick={onClose}><div style={{ ...modal, width: 500 }} onClick={e => e.stopPropagation()}>

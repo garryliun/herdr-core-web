@@ -39,7 +39,7 @@ export default function NewMenu({ anchor, onLaunch, onNewSpace, onClose }) {
       onClick={() => onLaunch(a.run, a.name)} />)}
     {!loaded && <div style={{ padding: '6px 9px', color: 'var(--dim)' }}>Checking installed agents…</div>}
     <div style={{ height: 1, background: 'var(--line)', margin: '5px 4px' }} />
-    <MenuRow textIcon="+" title="New space" hint="⌃⇧N" onClick={onNewSpace} />
+    <MenuRow textIcon="+" title="New space" hint="⌃N" onClick={onNewSpace} />
   </div>
 }
 
