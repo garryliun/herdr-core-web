@@ -43,11 +43,18 @@ export default function TerminalView({ terminal: t, tabName }) {
 
     // Custom key handling the way the Herdr app encodes it (src/terminal.rs):
     // shift+enter -> a newline the running program understands, not a submit.
+    // pi's keys.js accepts shift+enter as kitty CSI-u (13;2u) when kitty mode is
+    // active, or xterm modifyOtherKeys (27;2;13~) as the fallback. Since we don't
+    // negotiate kitty mode, send the modifyOtherKeys form, which pi, claude and
+    // codex all decode as a newline.
     term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown') return true
       if (e.shiftKey && e.key === 'Enter') {
-        // kitty disambiguate form; pi/claude/codex read this as newline.
-        if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode('\x1b[13;2u'))
+        // Send once on keydown. Returning false for keypress as well is
+        // essential: otherwise xterm also emits a plain \r after our newline
+        // sequence, which submits the message.
+        if (e.type === 'keydown' && ws && ws.readyState === 1) {
+          ws.send(new TextEncoder().encode('\x1b[27;2;13~'))
+        }
         return false
       }
       return true
