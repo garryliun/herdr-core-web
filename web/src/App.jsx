@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import TerminalView from './TerminalView.jsx'
 import Sidebar from './Sidebar.jsx'
+import ContextMenu from './ContextMenu.jsx'
 import { buildSpaces, displayTitle } from './spaces.js'
 
 export default function App() {
@@ -9,6 +10,7 @@ export default function App() {
   const [selectedTab, setSelectedTab] = useState(null)
   const [connected, setConnected] = useState(false)
   const [showNew, setShowNew] = useState(false)
+  const [menu, setMenu] = useState(null) // {x,y,items}
 
   const spaces = useMemo(() => buildSpaces(terminals), [terminals])
 
@@ -76,6 +78,80 @@ export default function App() {
     refresh()
   }
 
+  const setLabels = async (addr, labels) => {
+    await fetch('/api/label', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ terminal: addr, labels }),
+    })
+    refresh()
+  }
+
+  const newId = (p) => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+
+  // ---- space operations ----
+  const renameSpace = async (space) => {
+    const name = prompt('Rename space', space.name)
+    if (!name || name === space.name) return
+    // rewrite the `where` display label on every terminal in the space
+    await Promise.all(space.terminals.map(t => {
+      const tab = (t.labels?.where || '').split(' / ')[1] || t.title || ''
+      return setLabels(t.address, { where: tab ? `${name} / ${tab}` : name })
+    }))
+  }
+
+  const closeSpace = async (space) => {
+    if (!confirm(`Close space "${space.name}" and kill its ${space.terminals.length} terminals?`)) return
+    await Promise.all(space.terminals.map(t => kill(t.address)))
+  }
+
+  // ---- tab operations ----
+  const renameTab = async (space, tab) => {
+    const name = prompt('Rename tab', tab.name)
+    if (!name || name === tab.name) return
+    await Promise.all(tab.terminals.map(t => setLabels(t.address, { where: `${space.name} / ${name}` })))
+  }
+
+  const newTabInSpace = async (space) => {
+    const name = prompt('New tab name', `${space.tabs.length + 1}`)
+    if (!name) return
+    const r = await fetch('/api/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ line: '', cwd: space.terminals[0]?.cwd }),
+    })
+    const d = await r.json()
+    const addr = d.address || d.terminal?.address
+    if (addr) {
+      await setLabels(addr, {
+        where: `${space.name} / ${name}`,
+        'herdr.space': space.key,
+        'herdr.tab': newId('tb'),
+      })
+    }
+    refresh()
+  }
+
+  const newSpace = async () => {
+    const name = prompt('New space name', 'Space')
+    if (!name) return
+    const r = await fetch('/api/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ line: '' }),
+    })
+    const d = await r.json()
+    const addr = d.address || d.terminal?.address
+    if (addr) {
+      const sk = newId('spc')
+      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': newId('tb') })
+      setSelectedSpace(sk); setSelectedTab(null)
+    }
+    refresh()
+  }
+
+  const closeTab = async (space, tab) => {
+    if (!confirm(`Close tab "${tab.name}" and kill its terminals?`)) return
+    await Promise.all(tab.terminals.map(t => kill(t.address)))
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* top tab strip, like the Herdr titlebar tabs */}
@@ -84,6 +160,15 @@ export default function App() {
         currentTab={currentTab}
         onSelectTab={setSelectedTab}
         onNew={() => setShowNew(true)}
+        onTabMenu={(e, tb) => {
+          e.preventDefault()
+          setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
+            { label: 'New tab', onClick: () => newTabInSpace(currentSpace) },
+            '-',
+            { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
+          ]})
+        }}
       />
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
         <Sidebar
@@ -93,6 +178,17 @@ export default function App() {
           onNew={() => setShowNew(true)}
           onKill={kill}
           connected={connected}
+          onSpaceMenu={(e, sp) => {
+            e.preventDefault()
+            setMenu({ x: e.clientX, y: e.clientY, items: [
+              { label: 'New space', onClick: newSpace },
+              { label: 'New tab', onClick: () => newTabInSpace(sp) },
+              '-',
+              { label: 'Rename space', onClick: () => renameSpace(sp) },
+              { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
+            ]})
+          }}
+          onNewSpace={newSpace}
         />
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           {activeTerminal ? (
@@ -103,11 +199,12 @@ export default function App() {
         </main>
       </div>
       {showNew && <NewTerminalModal onLaunch={launch} onClose={() => setShowNew(false)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   )
 }
 
-function TabStrip({ space, currentTab, onSelectTab, onNew }) {
+function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu }) {
   if (!space) return <div style={{ height: 40, background: 'var(--card)', borderBottom: '1px solid var(--line)' }} />
   return (
     <div style={{
@@ -118,7 +215,7 @@ function TabStrip({ space, currentTab, onSelectTab, onNew }) {
         const active = currentTab && tb.key === currentTab.key
         const t = tb.terminals[0]
         return (
-          <button key={tb.key} onClick={() => onSelectTab(tb.key)}
+          <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={(e) => onTabMenu(e, tb)}
             style={{
               display: 'flex', alignItems: 'center', gap: 7, padding: '5px 12px',
               borderRadius: 7, border: 'none', fontSize: 13, whiteSpace: 'nowrap',

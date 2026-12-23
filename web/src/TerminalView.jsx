@@ -9,7 +9,6 @@ export default function TerminalView({ terminal: t, tabName }) {
   const wsRef = useRef(null)
   const fitRef = useRef(null)
   const [status, setStatus] = useState('connecting')
-  const [mobileInput, setMobileInput] = useState('')
 
   useEffect(() => {
     const el = containerRef.current
@@ -41,6 +40,18 @@ export default function TerminalView({ terminal: t, tabName }) {
     term.open(el)
     termRef.current = term
     fitRef.current = fit
+
+    // Custom key handling the way the Herdr app encodes it (src/terminal.rs):
+    // shift+enter -> a newline the running program understands, not a submit.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown') return true
+      if (e.shiftKey && e.key === 'Enter') {
+        // kitty disambiguate form; pi/claude/codex read this as newline.
+        if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode('\x1b[13;2u'))
+        return false
+      }
+      return true
+    })
 
     let closed = false
     let ws
@@ -106,19 +117,6 @@ export default function TerminalView({ terminal: t, tabName }) {
     }
   }, [t.address])
 
-  const sendMobile = () => {
-    const ws = wsRef.current
-    if (ws && ws.readyState === 1 && mobileInput) {
-      ws.send(new TextEncoder().encode(mobileInput + '\r'))
-      setMobileInput('')
-    }
-  }
-
-  const sendKey = (seq) => {
-    const ws = wsRef.current
-    if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode(seq))
-  }
-
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <header style={{
@@ -134,37 +132,10 @@ export default function TerminalView({ terminal: t, tabName }) {
       </header>
 
       <div ref={containerRef} style={{ flex: 1, padding: '8px 4px 4px 12px', minHeight: 0 }} />
-
-      {/* mobile / quick input bar */}
-      <div style={{ display: 'flex', gap: 6, padding: '8px 12px', borderTop: '1px solid var(--line)', background: 'var(--card)', alignItems: 'center' }}>
-        <KeyBtn label="Esc" onClick={() => sendKey('\x1b')} />
-        <KeyBtn label="Tab" onClick={() => sendKey('\t')} />
-        <KeyBtn label="Ctrl-C" onClick={() => sendKey('\x03')} />
-        <KeyBtn label="↑" onClick={() => sendKey('\x1b[A')} />
-        <KeyBtn label="↓" onClick={() => sendKey('\x1b[B')} />
-        <form onSubmit={e => { e.preventDefault(); sendMobile() }} style={{ flex: 1, display: 'flex', gap: 6 }}>
-          <input
-            className="mono"
-            value={mobileInput}
-            onChange={e => setMobileInput(e.target.value)}
-            placeholder="Type a command, Enter to send"
-            style={{ flex: 1, background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8, padding: '7px 10px', color: 'var(--fg)', fontSize: 13, outline: 'none' }}
-          />
-          <button type="submit" style={sendBtn}>Send</button>
-        </form>
-      </div>
     </div>
   )
 }
 
-function KeyBtn({ label, onClick }) {
-  return (
-    <button onClick={onClick} style={{
-      background: 'var(--raised)', border: '1px solid var(--line)', color: 'var(--mute)',
-      borderRadius: 6, padding: '6px 9px', fontSize: 12, fontFamily: 'Geist Mono, monospace', flexShrink: 0,
-    }}>{label}</button>
-  )
-}
 
 function AppIcon({ app }) {
   const color = { pi: '#b4befe', claude: '#e8912a', codex: '#a6e3a1', hermes: '#cba6f7' }[(app || '').toLowerCase()] || 'var(--dim)'
@@ -187,4 +158,3 @@ function StatusPill({ status }) {
   )
 }
 
-const sendBtn = { background: 'var(--fg)', color: 'var(--bg)', border: 'none', borderRadius: 8, padding: '7px 14px', fontSize: 13, fontWeight: 500 }

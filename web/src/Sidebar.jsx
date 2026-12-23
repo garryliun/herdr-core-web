@@ -10,7 +10,7 @@ const STATUS_COLOR = {
   finished: 'var(--dim)',
 }
 
-export default function Sidebar({ spaces, currentSpace, onSelectSpace, onNew, onKill, connected }) {
+export default function Sidebar({ spaces, currentSpace, onSelectSpace, onNew, onKill, connected, onSpaceMenu, onNewSpace }) {
   // agents summary across all terminals (like the GUI's "Agents 3 / Idle 3")
   const all = spaces.flatMap(sp => sp.terminals)
   const live = all.filter(t => t.state === 'live')
@@ -33,13 +33,16 @@ export default function Sidebar({ spaces, currentSpace, onSelectSpace, onNew, on
       </div>
 
       {/* Spaces */}
-      <SectionLabel>Spaces</SectionLabel>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
+        <SectionLabel>Spaces</SectionLabel>
+        <button onClick={onNewSpace} title="New space" style={{ background: 'none', border: 'none', color: 'var(--dim)', fontSize: 15, cursor: 'pointer' }}>+</button>
+      </div>
       <div style={{ padding: '0 8px' }}>
         {spaces.map(sp => {
           const active = currentSpace && sp.key === currentSpace.key
           const hasLive = sp.terminals.some(t => t.state === 'live')
           return (
-            <button key={sp.key} onClick={() => onSelectSpace(sp.key)}
+            <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={(e) => onSpaceMenu(e, sp)}
               style={{
                 width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px',
                 borderRadius: 8, border: 'none', marginBottom: 2, textAlign: 'left',

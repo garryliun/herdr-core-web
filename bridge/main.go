@@ -267,6 +267,24 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
 
+// handleLabel sets labels on a terminal (where, herdr.space, herdr.tab, name).
+func (s *Server) handleLabel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Terminal string            `json:"terminal"`
+		Labels   map[string]string `json:"labels"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpErr(w, err)
+		return
+	}
+	_, err := s.core.rpcCall("terminal.label", map[string]any{"terminal": req.Terminal, "labels": req.Labels})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	w.Write([]byte(`{"ok":true}`))
+}
+
 // handleEvents: stream events.subscribe to the browser over WS
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -469,6 +487,7 @@ func main() {
 	mux.HandleFunc("/api/run", srv.handleRun)
 	mux.HandleFunc("/api/kill", srv.handleKill)
 	mux.HandleFunc("/api/rm", srv.handleRemove)
+	mux.HandleFunc("/api/label", srv.handleLabel)
 	mux.HandleFunc("/ws/events", srv.handleEvents)
 	mux.HandleFunc("/ws/attach", srv.handleAttach)
 	mux.Handle("/", http.FileServer(http.Dir(staticDir)))
