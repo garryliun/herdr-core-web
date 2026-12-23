@@ -12,8 +12,45 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
   const searchRef = useRef(null)
   const focusedRef = useRef(focused)
   const searchAddonRef = useRef(null)
+  const fileRef = useRef(null)
   const [status, setStatus] = useState('connecting')
   const [searchOpen, setSearchOpen] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [uploadStatus, setUploadStatus] = useState('')
+
+  const uploadFiles = async (files) => {
+    const list = Array.from(files || []).filter(f => f.size >= 0)
+    if (!list.length || wsRef.current?.readyState !== 1) return
+    setUploadStatus(`Uploading ${list.length} file${list.length === 1 ? '' : 's'}…`)
+    try {
+      const form = new FormData()
+      for (const f of list) form.append('files', f, f.name || 'image.png')
+      const r = await fetch('/api/upload', { method: 'POST', body: form })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'upload failed')
+      const text = quotePaths(d.paths || [])
+      if (text) wsRef.current.send(new TextEncoder().encode(text))
+      setUploadStatus(`Added ${d.paths?.length || 0} file${d.paths?.length === 1 ? '' : 's'}`)
+    } catch (e) { setUploadStatus(e.message) }
+    setTimeout(() => setUploadStatus(''), 2500)
+  }
+
+  const pasteClipboard = async () => {
+    if (navigator.clipboard?.read) {
+      try {
+        const items = await navigator.clipboard.read()
+        const files = []
+        for (const item of items) for (const type of item.types) {
+          if (type.startsWith('image/')) {
+            const blob = await item.getType(type)
+            files.push(new File([blob], `clipboard.${type.split('/')[1] || 'png'}`, { type }))
+          }
+        }
+        if (files.length) { await uploadFiles(files); return }
+      } catch {}
+    }
+    navigator.clipboard?.readText().then(text => { if (text && wsRef.current?.readyState === 1) wsRef.current.send(new TextEncoder().encode(text)) }).catch(() => {})
+  }
 
   useEffect(() => { focusedRef.current = focused; if (focused) termRef.current?.focus() }, [focused])
 
@@ -106,7 +143,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
         const selection = term.getSelection()
         if (selection) navigator.clipboard?.writeText(selection).catch(() => {})
       } else if (e.detail === 'terminal.paste') {
-        navigator.clipboard?.readText().then(send).catch(() => {})
+        pasteClipboard()
       } else if (e.detail === 'terminal.search') {
         setSearchOpen(true)
         requestAnimationFrame(() => searchRef.current?.focus())
@@ -124,12 +161,15 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
   }, [t.address])
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, position: 'relative' }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, position: 'relative', overflow: 'hidden' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderBottom: '1px solid var(--line)', background: 'var(--chrome)', height: 34, minHeight: 34 }}>
         <ProgramIcon app={t.status?.app || t.agent} color="var(--mute)" />
         <span style={{ fontWeight: 500, fontSize: 12.5 }}>{t.title || tabName || t.name || t.address}</span>
         <span style={{ fontSize: 11.5, color: 'var(--dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="mono">{t.cwd}</span>
-        {status !== 'live' && <span style={{ marginLeft: 'auto', fontSize: 11, color: status === 'error' ? 'var(--danger)' : 'var(--dim)' }}>{status}</span>}
+        {uploadStatus && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--mute)' }}>{uploadStatus}</span>}
+        <input ref={fileRef} type="file" multiple hidden onChange={e => { uploadFiles(e.target.files); e.target.value = '' }} />
+        <button onClick={() => fileRef.current?.click()} title="Upload images or files" style={{ marginLeft: uploadStatus ? 0 : 'auto', background: 'none', border: 'none', color: 'var(--dim)', padding: 4 }}><PaperclipIcon /></button>
+        {status !== 'live' && <span style={{ fontSize: 11, color: status === 'error' ? 'var(--danger)' : 'var(--dim)' }}>{status}</span>}
       </header>
       {searchOpen && <div style={{ position: 'absolute', top: 40, right: 12, zIndex: 5, display: 'flex', gap: 5, padding: 6, background: 'var(--popover)', border: '1px solid var(--line)', borderRadius: 8 }}>
         <input ref={searchRef} placeholder="Find…" style={{ width: 180, background: 'var(--bg)', border: 'none', color: 'var(--fg)', fontSize: 12, outline: 'none' }}
@@ -137,7 +177,23 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
           onKeyDown={e => { if (e.key === 'Escape') { setSearchOpen(false); termRef.current?.focus() } if (e.key === 'Enter') searchAddonRef.current?.findNext(e.currentTarget.value) }} />
         <button onClick={() => { setSearchOpen(false); termRef.current?.focus() }} style={{ background: 'none', border: 'none', color: 'var(--dim)' }}>×</button>
       </div>}
-      <div ref={containerRef} style={{ flex: 1, padding: '10px 6px 4px 10px', minHeight: 0, minWidth: 0 }} />
+      <div ref={containerRef} style={{ flex: 1, padding: '10px 6px 4px 10px', minHeight: 0, minWidth: 0, overflow: 'hidden' }}
+        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={e => { e.preventDefault(); setDragging(false); uploadFiles(e.dataTransfer.files) }}
+        onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); uploadFiles(e.clipboardData.files) } }} />
+      {dragging && <div style={{ position: 'absolute', inset: 38, zIndex: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed var(--accent)', borderRadius: 10, background: 'rgba(23,25,29,.9)', color: 'var(--accent)', pointerEvents: 'none' }}>Drop images or files to add their paths</div>}
     </div>
   )
+}
+
+function PaperclipIcon() {
+  return <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}><path d="m21.4 11.6-8.9 8.9a6 6 0 0 1-8.5-8.5l9.5-9.5a4 4 0 0 1 5.7 5.7l-9.5 9.5a2 2 0 1 1-2.8-2.8l8.8-8.8" /></svg>
+}
+
+// Same path quoting as herdr-app/src/terminal/drag_paths.rs: paths are typed
+// as shell words with a trailing space, never Enter.
+function quotePaths(paths) {
+  const quote = p => /^[\w/._\-+=:@%~,]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`
+  return paths.filter(p => p && !/[\x00-\x1f]/.test(p)).map(quote).join(' ') + (paths.length ? ' ' : '')
 }

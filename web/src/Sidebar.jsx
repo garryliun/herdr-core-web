@@ -4,6 +4,7 @@ import { ProgramIcon, StatusMark } from './Icons.jsx'
 
 export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSpace, onSelectTerminal, onPalette, onKill, connected, onSpaceMenu, onNewSpace, onDropTab }) {
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('hcw.sidebarWidth')) || 268))
+  const [dropSpace, setDropSpace] = useState(null)
   const startResize = (e) => {
     e.preventDefault()
     const startX = e.clientX, startWidth = width
@@ -37,12 +38,14 @@ export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSp
         {spaces.map(sp => {
           const active = currentSpace?.key === sp.key
           return <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={e => onSpaceMenu(e, sp)}
-            onDragOver={e => { if (e.dataTransfer.types.includes('application/x-herdr-tab')) e.preventDefault() }}
-            onDrop={e => { e.preventDefault(); onDropTab(e, sp) }}
+            onDragOver={e => { if (e.dataTransfer.types.includes('application/x-herdr-tab')) { e.preventDefault(); setDropSpace(sp.key) } }}
+            onDragLeave={() => setDropSpace(v => v === sp.key ? null : v)}
+            onDrop={e => { e.preventDefault(); setDropSpace(null); onDropTab(e, sp) }}
             style={{
             width: '100%', height: 30, display: 'flex', alignItems: 'center', gap: 9, padding: '0 8px',
             borderRadius: 7, border: 'none', marginBottom: 2, textAlign: 'left', cursor: 'pointer',
             background: active ? 'var(--selected)' : 'transparent', color: active ? 'var(--fg)' : 'var(--mute)',
+            boxShadow: dropSpace === sp.key ? 'inset 0 0 0 1px var(--accent)' : 'none',
           }}>
             <SpaceMark name={sp.name} />
             <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sp.name}</span>

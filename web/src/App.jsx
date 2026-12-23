@@ -4,6 +4,7 @@ import Sidebar from './Sidebar.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import CommandPalette from './CommandPalette.jsx'
 import NewMenu from './NewMenu.jsx'
+import Dialog from './Dialog.jsx'
 import { buildSpaces, agentState, agentApp, displayTitle } from './spaces.js'
 import { ProgramIcon, StatusMark } from './Icons.jsx'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
@@ -19,6 +20,7 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [newMenuAnchor, setNewMenuAnchor] = useState(null)
+  const [dialog, setDialog] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
   const [palette, setPalette] = useState(null) // commands | places
   const [menu, setMenu] = useState(null)
@@ -87,6 +89,26 @@ export default function App() {
     return d
   }
   const setLabels = (addr, labels) => api('/api/label', { terminal: addr, labels })
+  // Structure is shared with the desktop app through its versioned document.
+  // Retry optimistic writes if the desktop app publishes a version meanwhile.
+  const updateShared = async (mutate) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const r = await fetch('/api/document')
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || `document read failed: ${r.status}`)
+      const value = d.value || { spaces: [] }
+      value.spaces ||= []
+      mutate(value)
+      try { return await api('/api/document', { version: d.version, value }) } catch (e) {
+        if (attempt === 4) throw e
+        await new Promise(r => setTimeout(r, 60))
+      }
+    }
+  }
+  const sharedTab = (id, terminal, name = '') => ({
+    id, name,
+    root: { id, type: 'row', children: [{ id: `web:${terminal}`, type: 'block', content: { terminal }, size: { weight: 1 } }] },
+  })
   const kill = async (addr) => { await api(`/api/kill?terminal=${encodeURIComponent(addr)}`); refresh() }
 
   const selectTerminal = useCallback((addr) => {
@@ -105,6 +127,20 @@ export default function App() {
       const targetTab = newTab ? newId('tb') : tab?.key
       const targetName = newTab ? (tabName || String(space.tabs.length + 1)) : tab.name
       await setLabels(addr, { where: `${space.name} / ${targetName}`, 'herdr.space': space.key, 'herdr.tab': targetTab, 'herdr.seen': '0' })
+      await updateShared(doc => {
+        let sp = doc.spaces.find(s => s.id === space.key)
+        if (!sp) { sp = { id: space.key, name: space.name, folder: space.terminals[0]?.cwd || '/Users/garryliu', tabs: [] }; doc.spaces.push(sp) }
+        sp.name = space.name
+        let tb = sp.tabs.find(t => t.id === targetTab)
+        const sharedName = /^\d+$/.test(targetName) ? '' : targetName
+        if (!tb) { tb = sharedTab(targetTab, addr, sharedName); sp.tabs.push(tb); return }
+        tb.name = sharedName
+        tb.root ||= { id: targetTab, type: 'row', children: [] }
+        tb.root.children ||= []
+        if (!JSON.stringify(tb.root).includes(`"terminal":"${addr}"`)) {
+          tb.root.children.push({ id: `web:${addr}`, type: 'block', content: { terminal: addr }, size: { weight: 1 } })
+        }
+      })
       setSelectedSpace(space.key); setSelectedTab(targetTab); setSelectedPane(addr); setZoomedPane(null)
     }
     await refresh()
@@ -112,48 +148,77 @@ export default function App() {
   }, [currentSpace, currentTab, refresh])
 
   const newSpace = useCallback(async () => {
-    const name = prompt('New space name', 'Space')
-    if (!name) return
-    const d = await api('/api/run', { line: '' })
-    const addr = d.address || d.terminal?.address
-    if (addr) {
-      const sk = newId('spc'), tk = newId('tb')
-      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': tk, 'herdr.seen': '0' })
-      setSelectedSpace(sk); setSelectedTab(tk); setSelectedPane(addr)
-    }
-    refresh()
+    setDialog({ title: 'New space', initialValue: 'Space', confirmLabel: 'Create', onSubmit: async (name) => {
+      setDialog(null)
+      const d = await api('/api/run', { line: '' })
+      const addr = d.address || d.terminal?.address
+      if (addr) {
+        const sk = newId('spc'), tk = newId('tb')
+        await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': tk, 'herdr.seen': '0' })
+        await updateShared(doc => {
+          let sp = doc.spaces.find(s => s.id === sk)
+          if (!sp) { sp = { id: sk, name, folder: '/Users/garryliu', tabs: [sharedTab(tk, addr)] }; doc.spaces.push(sp) }
+          sp.name = name
+        })
+        setSelectedSpace(sk); setSelectedTab(tk); setSelectedPane(addr)
+      }
+      refresh()
+    } })
   }, [refresh])
 
-  const renameSpace = async (space) => {
-    const name = prompt('Rename space', space.name)
-    if (!name || name === space.name) return
-    await Promise.all(space.terminals.map(t => {
-      const tab = (t.labels?.where || '').split(' / ')[1] || t.title || ''
-      return setLabels(t.address, { where: tab ? `${name} / ${tab}` : name })
-    }))
-    refresh()
+  const renameSpace = (space) => {
+    setDialog({ title: 'Rename space', initialValue: space.name, confirmLabel: 'Rename', onSubmit: async (name) => {
+      if (!name || name === space.name) { setDialog(null); return }
+      setDialog(null)
+      await Promise.all(space.terminals.map(t => {
+        const tab = (t.labels?.where || '').split(' / ')[1] || t.title || ''
+        return setLabels(t.address, { where: tab ? `${name} / ${tab}` : name })
+      }))
+      await updateShared(doc => { const sp = doc.spaces.find(s => s.id === space.key); if (sp) sp.name = name })
+      refresh()
+    } })
   }
-  const closeSpace = async (space) => {
-    if (!confirm(`Close space “${space.name}” and kill its ${space.terminals.length} terminals?`)) return
-    await Promise.all(space.terminals.map(t => kill(t.address)))
+  const closeSpace = (space) => {
+    setDialog({ title: `Close “${space.name}”?`, message: `This kills the space's ${space.terminals.length} terminals.`, initialValue: null, confirmLabel: 'Close space', danger: true, onSubmit: async () => {
+      setDialog(null)
+      await Promise.all(space.terminals.map(t => kill(t.address)))
+      await updateShared(doc => { doc.spaces = doc.spaces.filter(s => s.id !== space.key) })
+    } })
   }
-  const renameTab = async (space, tab) => {
-    const name = prompt('Rename tab', tab.name)
-    if (!name || name === tab.name) return
-    await Promise.all(tab.terminals.map(t => setLabels(t.address, { where: `${space.name} / ${name}` })))
-    refresh()
+  const renameTab = (space, tab) => {
+    setDialog({ title: 'Rename tab', initialValue: tab.name, confirmLabel: 'Rename', onSubmit: async (name) => {
+      setDialog(null)
+      if (!name || name === tab.name) return
+      await Promise.all(tab.terminals.map(t => setLabels(t.address, { where: `${space.name} / ${name}` })))
+      await updateShared(doc => {
+        const sp = doc.spaces.find(s => s.id === space.key)
+        const tb = sp?.tabs.find(t => t.id === tab.key)
+        if (tb) tb.name = name
+      })
+      refresh()
+    } })
   }
-  const closeTab = async (space, tab) => {
-    if (!tab || !confirm(`Close tab “${tab.name}” and kill its terminals?`)) return
-    await Promise.all(tab.terminals.map(t => kill(t.address)))
+  const closeTab = (space, tab) => {
+    if (!tab) return
+    setDialog({ title: `Close “${tab.name}”?`, message: `This kills the tab's ${tab.terminals.length} terminals.`, initialValue: null, confirmLabel: 'Close tab', danger: true, onSubmit: async () => {
+      setDialog(null)
+      await Promise.all(tab.terminals.map(t => kill(t.address)))
+      await updateShared(doc => { for (const sp of doc.spaces) sp.tabs = sp.tabs.filter(t => t.id !== tab.key) })
+    } })
   }
-  const reorderTab = (space, fromKey, toKey) => {
+  const reorderTab = (space, fromKey, toKey, side = 'left') => {
     if (!space || fromKey === toKey) return
     const keys = space.tabs.map(t => t.key)
-    const from = keys.indexOf(fromKey), to = keys.indexOf(toKey)
-    if (from < 0 || to < 0) return
-    keys.splice(to, 0, ...keys.splice(from, 1))
+    const from = keys.indexOf(fromKey)
+    if (from < 0 || !keys.includes(toKey)) return
+    const [moving] = keys.splice(from, 1)
+    const to = keys.indexOf(toKey) + (side === 'right' ? 1 : 0)
+    keys.splice(to, 0, moving)
     setTabOrders(all => ({ ...all, [space.key]: keys }))
+    updateShared(doc => {
+      const sp = doc.spaces.find(s => s.id === space.key)
+      if (sp) sp.tabs.sort((a, b) => keys.indexOf(a.id) - keys.indexOf(b.id))
+    }).catch(console.error)
   }
   const moveTabBy = (space, tab, d) => {
     if (!space || !tab) return
@@ -167,6 +232,18 @@ export default function App() {
     await Promise.all(tab.terminals.map(t => setLabels(t.address, {
       where: `${target.name} / ${tab.name}`, 'herdr.space': target.key, 'herdr.tab': tab.key,
     })))
+    await updateShared(doc => {
+      let moved
+      for (const sp of doc.spaces) {
+        const i = sp.tabs.findIndex(t => t.id === tab.key)
+        if (i >= 0) moved = sp.tabs.splice(i, 1)[0]
+      }
+      if (moved) {
+        let sp = doc.spaces.find(s => s.id === target.key)
+        if (!sp) { sp = { id: target.key, name: target.name, folder: target.terminals[0]?.cwd || '/Users/garryliu', tabs: [] }; doc.spaces.push(sp) }
+        sp.tabs.push(moved)
+      }
+    })
     setSelectedSpace(target.key); setSelectedTab(tab.key)
     refresh()
   }
@@ -238,7 +315,7 @@ export default function App() {
     }
   }, [createTerminal, currentSpace, currentTab, activePane, panes, spaces, selectTerminal, newSpace, refresh])
 
-  actions.current = { run, modal: Boolean(palette || showNew || newMenuAnchor || showHelp || menu) }
+  actions.current = { run, modal: Boolean(palette || showNew || newMenuAnchor || showHelp || menu || dialog) }
   useEffect(() => {
     const onKey = (e) => {
       const action = shortcutFor(e)
@@ -287,7 +364,7 @@ export default function App() {
 
   const paneView = (t) => (
     <div onMouseDownCapture={() => setSelectedPane(t.address)} style={{
-      width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)',
+      width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)', overflow: 'hidden',
       outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
     }}>
       <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address} />
@@ -295,7 +372,7 @@ export default function App() {
   )
 
   return (
-    <div style={{ display: 'flex', height: '100%', zoom: uiZoom }}>
+    <div style={{ display: 'flex', height: `${100 / uiZoom}%`, width: `${100 / uiZoom}%`, zoom: uiZoom, overflow: 'hidden' }}>
       {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
         onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null) }}
         onSelectTerminal={selectTerminal} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
@@ -318,7 +395,7 @@ export default function App() {
             ...spaces.filter(sp => sp.key !== currentSpace?.key).map(sp => ({ label: `Move to ${sp.name}`, onClick: () => moveTabToSpace(tb, sp) })), '-',
             { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
           ] }) }} />
-        <main style={{ flex: 1, display: 'flex', minWidth: 0, minHeight: 0, background: 'var(--line)' }}>
+        <main style={{ flex: 1, display: 'flex', minWidth: 0, minHeight: 0, background: 'var(--line)', overflow: 'hidden' }}>
           {!shownPanes.length ? <EmptyState onNew={() => setShowNew(true)} connected={connected} />
             : shownPanes.length === 1 ? paneView(shownPanes[0]) : (
               <PanelGroup direction={paneDirections[currentTab?.key] || 'horizontal'} autoSaveId={`hcw-panes-${currentTab?.key}`} style={{ flex: 1 }}>
@@ -338,6 +415,7 @@ export default function App() {
       {newMenuAnchor && <NewMenu anchor={newMenuAnchor} onClose={() => setNewMenuAnchor(null)} onNewSpace={() => { setNewMenuAnchor(null); newSpace() }}
         onLaunch={(argv, name) => { setNewMenuAnchor(null); createTerminal({ argv, name, newTab: true }) }} />}
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+      {dialog && <Dialog {...dialog} onClose={() => setDialog(null)} />}
       {palette && <CommandPalette key={palette} mode={palette} places={places} onClose={() => setPalette(null)}
         onRun={entry => palette === 'places' ? entry.action?.() : run(entry.name)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
@@ -368,8 +446,9 @@ function shortcutFor(e) {
 }
 
 function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab, onReorderTab }) {
+  const [dropMark, setDropMark] = useState(null)
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 46, padding: '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
+    <div onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropMark(null) }} style={{ display: 'flex', alignItems: 'center', gap: 3, height: 46, padding: '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
       {space?.tabs.map(tb => {
         const active = currentTab?.key === tb.key
         const t = tb.terminals[0]
@@ -377,9 +456,21 @@ function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab
         return <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={e => onTabMenu(e, tb)}
           draggable
           onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-herdr-tab', tb.key) }}
-          onDragOver={e => { if (e.dataTransfer.types.includes('application/x-herdr-tab')) e.preventDefault() }}
-          onDrop={e => { e.preventDefault(); onReorderTab(e.dataTransfer.getData('application/x-herdr-tab'), tb.key) }}
+          onDragEnd={() => setDropMark(null)}
+          onDragOver={e => {
+            if (!e.dataTransfer.types.includes('application/x-herdr-tab')) return
+            e.preventDefault()
+            const r = e.currentTarget.getBoundingClientRect()
+            setDropMark({ key: tb.key, side: e.clientX < r.left + r.width / 2 ? 'left' : 'right' })
+          }}
+          onDrop={e => {
+            e.preventDefault()
+            const side = dropMark?.key === tb.key ? dropMark.side : 'left'
+            onReorderTab(e.dataTransfer.getData('application/x-herdr-tab'), tb.key, side)
+            setDropMark(null)
+          }}
           style={{
+          position: 'relative',
           height: 29, display: 'flex', alignItems: 'center', gap: 7, padding: '0 10px', borderRadius: 7,
           border: `1px solid ${active ? 'var(--line)' : 'transparent'}`, background: active ? 'var(--raised)' : 'transparent',
           color: active ? 'var(--fg)' : 'var(--mute)', fontSize: 12.8, whiteSpace: 'nowrap',
@@ -388,6 +479,7 @@ function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab
           <span style={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{tb.title || tb.name}</span>
           {['working', 'blocked', 'done'].includes(st) && <StatusMark status={st} />}
           {active && <span onClick={e => { e.stopPropagation(); onCloseTab(tb) }} style={{ color: 'var(--dim)', marginLeft: 2 }}>×</span>}
+          {dropMark?.key === tb.key && <span style={{ position: 'absolute', [dropMark.side]: -3, top: 3, bottom: 3, width: 2, borderRadius: 2, background: 'var(--accent)', pointerEvents: 'none' }} />}
         </button>
       })}
       <button onClick={onNew} title="New tab" style={{ width: 26, height: 26, background: 'none', border: 'none', color: 'var(--dim)', fontSize: 17 }}>+</button>

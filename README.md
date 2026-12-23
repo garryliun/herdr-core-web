@@ -10,7 +10,8 @@ herdr-core runs your programs in terminals that never die — close the window, 
 - **Full terminal view** (xterm.js) — attach, type, scroll, click links. Rendering and input are byte-faithful: this is the real terminal, not a text dump.
 - **Spaces, tabs, and split panes**, reconstructed from the same `herdr.space` / `herdr.tab` / `where` labels used by the desktop app. Right-click spaces and tabs to manage them; drag tabs to reorder or drop them on another space.
 - **Official new-tab dropdown** with terminal, installed agents (including number shortcuts), and new space. Agent detection uses the desktop app's `programs.json` and the user's login shell.
-- **Shared read notifications**: viewing an agent writes `herdr.seen=<turn>`, clearing its done state on desktop, mobile, and web.
+- **Shared read notifications**: viewing an agent writes `herdr.seen=<turn>`, clearing its done state on desktop, mobile, and web. Structure edits also update the desktop app's versioned `herdr-app` document.
+- **Image/file upload** from the picker, clipboard, or drag-and-drop. Files are saved under `~/.local/share/herdr-core-web/uploads/` and shell-quoted paths are inserted without submitting.
 - **Command palette and place picker** with the desktop app's commands, groups, fuzzy ranking, recents, and macOS shortcuts. `⌘⇧P` opens commands; `⌘P` jumps between spaces/tabs.
 - **Desktop shortcuts** for tabs (`⌃T`, `⌃W`, `⌘1…9`), spaces (`⌃N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline. The Ctrl web shortcuts take precedence over terminal readline editing.
 - **Resizable sidebar and split dividers**, with widths and per-tab pane layouts persisted locally.

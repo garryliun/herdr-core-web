@@ -12,7 +12,7 @@ export function buildSpaces(terminals) {
     const spaceName = whereSpace || spaceFromCwd(t.cwd)
     const spaceKey = t.labels?.['herdr.space'] || spaceName
     const tabKey = t.labels?.['herdr.tab'] || t.address
-    const tabName = whereTab || t.title || t.name || t.agent || t.address
+    const tabName = whereTab || t.name || t.title || t.agent || t.address
 
     if (!spaces.has(spaceKey)) {
       spaces.set(spaceKey, { key: spaceKey, name: spaceName, tabs: new Map(), terminals: [] })
@@ -20,7 +20,7 @@ export function buildSpaces(terminals) {
     const sp = spaces.get(spaceKey)
     sp.terminals.push(t)
     if (!sp.tabs.has(tabKey)) {
-      sp.tabs.set(tabKey, { key: tabKey, name: tabName, title: t.title || tabName, terminals: [] })
+      sp.tabs.set(tabKey, { key: tabKey, name: tabName, title: t.name || t.title || tabName, terminals: [] })
     }
     sp.tabs.get(tabKey).terminals.push(t)
   }
@@ -75,5 +75,5 @@ export function agentApp(t) {
 }
 
 export function displayTitle(t) {
-  return t.title || t.name || agentApp(t) || (t.argv?.[0]?.split('/').pop()) || t.address
+  return t.name || t.title || agentApp(t) || (t.argv?.[0]?.split('/').pop()) || t.address
 }

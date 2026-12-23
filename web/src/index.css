@@ -58,6 +58,9 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--accent); ou
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+.xterm { height: 100%; max-height: 100%; }
+.xterm-viewport { max-height: 100%; }
+
 .hcw-spinner {
   display: inline-block; flex-shrink: 0; border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--working) 30%, transparent);

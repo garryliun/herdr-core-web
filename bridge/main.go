@@ -56,16 +56,17 @@ func (c *Core) rpcCall(method string, params map[string]any) (json.RawMessage, e
 	conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	// handshake (unframed)
+	br := bufio.NewReader(conn)
 	if err := writeLine(conn, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "hello", "params": map[string]any{"generation": 1}}); err != nil {
 		return nil, err
 	}
-	if _, err := readLine(conn); err != nil {
+	if _, err := readLine(br); err != nil {
 		return nil, err
 	}
 	if err := writeLine(conn, map[string]any{"jsonrpc": "2.0", "id": 2, "method": method, "params": params}); err != nil {
 		return nil, err
 	}
-	resp, err := readLine(conn)
+	resp, err := readLine(br)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +89,7 @@ func writeLine(w io.Writer, v any) error {
 	return err
 }
 
-func readLine(r io.Reader) (json.RawMessage, error) {
-	br := bufio.NewReader(r)
+func readLine(br *bufio.Reader) (json.RawMessage, error) {
 	line, err := br.ReadBytes('\n')
 	if err != nil {
 		return nil, err
@@ -207,6 +207,34 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"agents": knownAgents()})
+}
+
+// handleDocument reads or optimistically writes the desktop app's shared model.
+func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		res, err := s.core.rpcCall("doc.get", map[string]any{"name": "herdr-app"})
+		if err != nil {
+			httpErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(res)
+		return
+	}
+	var req struct {
+		Version uint64 `json:"version"`
+		Value   any    `json:"value"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpErr(w, err)
+		return
+	}
+	_, err := s.core.rpcCall("doc.set", map[string]any{"name": "herdr-app", "version": req.Version, "value": req.Value})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	w.Write([]byte(`{"ok":true}`))
 }
 
 func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
@@ -490,6 +518,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/terminals", srv.handleList)
 	mux.HandleFunc("/api/agents", srv.handleAgents)
+	mux.HandleFunc("/api/document", srv.handleDocument)
+	mux.HandleFunc("/api/upload", srv.handleUpload)
 	mux.HandleFunc("/api/run", srv.handleRun)
 	mux.HandleFunc("/api/kill", srv.handleKill)
 	mux.HandleFunc("/api/rm", srv.handleRemove)
