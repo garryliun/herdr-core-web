@@ -7,6 +7,7 @@ import NewMenu from './NewMenu.jsx'
 import Dialog from './Dialog.jsx'
 import { buildSpaces, agentState, agentApp, displayTitle } from './spaces.js'
 import { ProgramIcon, StatusMark } from './Icons.jsx'
+import { useMedia } from './useMedia.js'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 
 const newId = (p) => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
@@ -21,6 +22,8 @@ export default function App() {
   const [showNew, setShowNew] = useState(false)
   const [newMenuAnchor, setNewMenuAnchor] = useState(null)
   const [dialog, setDialog] = useState(null)
+  const mobile = useMedia('(max-width: 820px)')
+  const [mobileDrawer, setMobileDrawer] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [palette, setPalette] = useState(null) // commands | places
   const [menu, setMenu] = useState(null)
@@ -333,7 +336,9 @@ export default function App() {
     ...sp.tabs.map(tb => ({ id: `tab:${tb.key}`, name: `tab ${sp.name} ${tb.title}`, title: `${sp.name} / ${tb.title || tb.name}`, group: 'Tabs', words: 'tab terminal', action: () => { setSelectedSpace(sp.key); setSelectedTab(tb.key) } })),
   ])
 
-  const shownPanes = zoomedPane && panes.some(t => t.address === zoomedPane) ? panes.filter(t => t.address === zoomedPane) : panes
+  const tabPanes = zoomedPane && panes.some(t => t.address === zoomedPane) ? panes.filter(t => t.address === zoomedPane) : panes
+  // Phone terminals show one pane at a time; the header's pane counter cycles.
+  const shownPanes = mobile && activePane ? [activePane] : tabPanes
 
   useEffect(() => {
     const change = () => {
@@ -367,23 +372,31 @@ export default function App() {
       width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)', overflow: 'hidden',
       outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
     }}>
-      <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address} />
+      <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address}
+        mobile={mobile} paneIndex={panes.findIndex(p => p.address === t.address) + 1} paneCount={panes.length}
+        onCyclePane={() => run('pane.go:right')} />
     </div>
   )
 
+  const sidebarNode = <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
+    onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null); setMobileDrawer(false) }}
+    onSelectTerminal={addr => { selectTerminal(addr); setMobileDrawer(false) }} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
+    onPalette={() => { setMobileDrawer(false); setPalette('commands') }}
+    onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
+      { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
+      { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
+    ] }) }} onNewSpace={newSpace}
+    onDropTab={(e, sp) => { const key = e.dataTransfer.getData('application/x-herdr-tab'); const found = findTab(key); if (found && found.space.key !== sp.key) moveTabToSpace(found.tab, sp) }} />
+
   return (
-    <div style={{ display: 'flex', height: `${100 / uiZoom}%`, width: `${100 / uiZoom}%`, zoom: uiZoom, overflow: 'hidden' }}>
-      {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
-        onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null) }}
-        onSelectTerminal={selectTerminal} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
-        onPalette={() => setPalette('commands')}
-        onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
-          { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
-          { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
-        ] }) }} onNewSpace={newSpace}
-        onDropTab={(e, sp) => { const key = e.dataTransfer.getData('application/x-herdr-tab'); const found = findTab(key); if (found && found.space.key !== sp.key) moveTabToSpace(found.tab, sp) }} />}
+    <div style={{ display: 'flex', height: `${100 / uiZoom}dvh`, width: `${100 / uiZoom}%`, zoom: uiZoom, overflow: 'hidden' }}>
+      {!mobile && sidebar && sidebarNode}
+      {mobile && mobileDrawer && <div onClick={() => setMobileDrawer(false)} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(0,0,0,.45)' }}>
+        <div className="mobile-sidebar" onClick={e => e.stopPropagation()}>{sidebarNode}</div>
+      </div>}
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
-        <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab}
+        <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab} mobile={mobile}
+          onOpenDrawer={() => setMobileDrawer(true)}
           onNew={e => { const r = e.currentTarget.getBoundingClientRect(); setNewMenuAnchor({ x: r.left, y: r.bottom + 6 }) }}
           onReorderTab={(from, to) => reorderTab(currentSpace, from, to)}
           onCloseTab={tb => closeTab(currentSpace, tb)}
@@ -445,17 +458,17 @@ function shortcutFor(e) {
   return map[combo] || null
 }
 
-function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab, onReorderTab }) {
+function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab, onReorderTab, mobile, onOpenDrawer }) {
   const [dropMark, setDropMark] = useState(null)
   return (
-    <div onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropMark(null) }} style={{ display: 'flex', alignItems: 'center', gap: 3, height: 46, padding: '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
+    <div onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropMark(null) }} style={{ display: 'flex', alignItems: 'center', gap: 3, height: mobile ? 'calc(46px + env(safe-area-inset-top))' : 46, padding: mobile ? 'env(safe-area-inset-top) 6px 0' : '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
+      {mobile && <button onClick={onOpenDrawer} aria-label="Open spaces and agents" style={{ width: 32, height: 32, flexShrink: 0, background: 'none', border: 'none', color: 'var(--mute)', fontSize: 18 }}>☰</button>}
       {space?.tabs.map(tb => {
         const active = currentTab?.key === tb.key
         const t = tb.terminals[0]
         const st = agentState(t || {})
         return <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={e => onTabMenu(e, tb)}
-          draggable
-          onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-herdr-tab', tb.key) }}
+          draggable={!mobile}          onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-herdr-tab', tb.key) }}
           onDragEnd={() => setDropMark(null)}
           onDragOver={e => {
             if (!e.dataTransfer.types.includes('application/x-herdr-tab')) return
@@ -476,7 +489,7 @@ function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab
           color: active ? 'var(--fg)' : 'var(--mute)', fontSize: 12.8, whiteSpace: 'nowrap',
         }}>
           <ProgramIcon app={agentApp(t || {})} />
-          <span style={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{tb.title || tb.name}</span>
+          <span style={{ maxWidth: mobile ? 110 : 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{tb.title || tb.name}</span>
           {['working', 'blocked', 'done'].includes(st) && <StatusMark status={st} />}
           {active && <span onClick={e => { e.stopPropagation(); onCloseTab(tb) }} style={{ color: 'var(--dim)', marginLeft: 2 }}>×</span>}
           {dropMark?.key === tb.key && <span style={{ position: 'absolute', [dropMark.side]: -3, top: 3, bottom: 3, width: 2, borderRadius: 2, background: 'var(--accent)', pointerEvents: 'none' }} />}

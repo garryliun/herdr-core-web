@@ -5,7 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { SearchAddon } from '@xterm/addon-search'
 import { ProgramIcon } from './Icons.jsx'
 
-export default function TerminalView({ terminal: t, tabName, focused = true }) {
+export default function TerminalView({ terminal: t, tabName, focused = true, mobile = false, paneIndex = 1, paneCount = 1, onCyclePane }) {
   const containerRef = useRef(null)
   const termRef = useRef(null)
   const wsRef = useRef(null)
@@ -165,7 +165,8 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderBottom: '1px solid var(--line)', background: 'var(--chrome)', height: 34, minHeight: 34 }}>
         <ProgramIcon app={t.status?.app || t.agent} color="var(--mute)" />
         <span style={{ fontWeight: 500, fontSize: 12.5 }}>{t.title || tabName || t.name || t.address}</span>
-        <span style={{ fontSize: 11.5, color: 'var(--dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="mono">{t.cwd}</span>
+        {!mobile && <span style={{ fontSize: 11.5, color: 'var(--dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="mono">{t.cwd}</span>}
+        {mobile && paneCount > 1 && <button onClick={onCyclePane} title="Next pane" style={{ background: 'var(--raised)', border: 'none', color: 'var(--mute)', borderRadius: 6, padding: '3px 7px', fontSize: 11 }}>{paneIndex}/{paneCount}</button>}
         {uploadStatus && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--mute)' }}>{uploadStatus}</span>}
         <input ref={fileRef} type="file" multiple hidden onChange={e => { uploadFiles(e.target.files); e.target.value = '' }} />
         <button onClick={() => fileRef.current?.click()} title="Upload images or files" style={{ marginLeft: uploadStatus ? 0 : 'auto', background: 'none', border: 'none', color: 'var(--dim)', padding: 4 }}><PaperclipIcon /></button>
@@ -177,15 +178,32 @@ export default function TerminalView({ terminal: t, tabName, focused = true }) {
           onKeyDown={e => { if (e.key === 'Escape') { setSearchOpen(false); termRef.current?.focus() } if (e.key === 'Enter') searchAddonRef.current?.findNext(e.currentTarget.value) }} />
         <button onClick={() => { setSearchOpen(false); termRef.current?.focus() }} style={{ background: 'none', border: 'none', color: 'var(--dim)' }}>×</button>
       </div>}
-      <div ref={containerRef} style={{ flex: 1, padding: '10px 6px 4px 10px', minHeight: 0, minWidth: 0, overflow: 'hidden' }}
+      <div ref={containerRef} style={{ flex: 1, padding: mobile ? '6px 3px 3px 6px' : '10px 6px 4px 10px', minHeight: 0, minWidth: 0, overflow: 'hidden' }}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={e => { e.preventDefault(); setDragging(false); uploadFiles(e.dataTransfer.files) }}
         onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); uploadFiles(e.clipboardData.files) } }} />
       {dragging && <div style={{ position: 'absolute', inset: 38, zIndex: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed var(--accent)', borderRadius: 10, background: 'rgba(23,25,29,.9)', color: 'var(--accent)', pointerEvents: 'none' }}>Drop images or files to add their paths</div>}
+      {mobile && <MobileInputBar send={data => { if (wsRef.current?.readyState === 1) wsRef.current.send(new TextEncoder().encode(data)) }} />}
     </div>
   )
 }
+
+function MobileInputBar({ send }) {
+  const [text, setText] = useState('')
+  const submit = () => { if (text) { send(text + '\r'); setText('') } }
+  const keys = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['Ctrl-C', '\x03']]
+  return <div style={{ display: 'flex', gap: 5, alignItems: 'center', padding: '6px 6px calc(6px + env(safe-area-inset-bottom))', borderTop: '1px solid var(--line)', background: 'var(--chrome)', minHeight: 44 }}>
+    {keys.map(([label, seq]) => <button key={label} onClick={() => send(seq)} style={mobileKey}>{label}</button>)}
+    <form style={{ flex: 1, display: 'flex', gap: 5, minWidth: 0 }} onSubmit={e => { e.preventDefault(); submit() }}>
+      <input value={text} onChange={e => setText(e.target.value)} placeholder="Command…" enterKeyHint="send" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        style={{ flex: 1, minWidth: 0, height: 32, background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 7, color: 'var(--fg)', padding: '0 8px', fontSize: 13, outline: 'none' }} />
+      <button type="submit" style={{ ...mobileKey, color: 'var(--fg)', padding: '0 10px' }}>Send</button>
+    </form>
+  </div>
+}
+
+const mobileKey = { height: 32, padding: '0 7px', flexShrink: 0, background: 'var(--raised)', border: 'none', borderRadius: 6, color: 'var(--mute)', fontSize: 11 }
 
 function PaperclipIcon() {
   return <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}><path d="m21.4 11.6-8.9 8.9a6 6 0 0 1-8.5-8.5l9.5-9.5a4 4 0 0 1 5.7 5.7l-9.5 9.5a2 2 0 1 1-2.8-2.8l8.8-8.8" /></svg>

@@ -19,6 +19,8 @@ herdr-core runs your programs in terminals that never die — close the window, 
 - **Kill / remove** terminals from the sidebar.
 - **Bundled Geist UI and JetBrains Mono + Nerd Symbols terminal fonts**, so the UI is consistent on machines without the fonts installed.
 
+- **Mobile-friendly phone layout**: spaces/agents drawer, compact scrollable tabs, one-pane-at-a-time navigation, safe-area insets, and a mobile-only key/command bar. Installable as a PWA with bundled fonts and icons.
+
 The Graphite theme, interaction model, command definitions, and key encodings follow the open-source Herdr desktop app. See `NOTICE`.
 
 ## Architecture
