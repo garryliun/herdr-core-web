@@ -137,6 +137,25 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
     const focusSub = term.onFocus?.(() => ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'focus', focus: true })))
     const blurSub = term.onBlur?.(() => ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'focus', focus: false })))
 
+    // xterm's own touchmove handler is not scrolling reliably on iOS-style
+    // touch streams. Capture the gesture before it and drive the viewport
+    // directly; a small threshold preserves taps and long-press selection.
+    let touchY = null
+    const touchStart = e => { touchY = e.touches[0]?.clientY ?? null }
+    const touchMove = e => {
+      const y = e.touches[0]?.clientY
+      const viewport = el.querySelector('.xterm-viewport')
+      if (touchY === null || y === undefined || !viewport) return
+      const delta = touchY - y
+      if (Math.abs(delta) < 2) return
+      viewport.scrollTop += delta
+      touchY = y
+      if (e.cancelable) e.preventDefault()
+      e.stopPropagation()
+    }
+    el.addEventListener('touchstart', touchStart, { capture: true, passive: true })
+    el.addEventListener('touchmove', touchMove, { capture: true, passive: false })
+
     const onCommand = (e) => {
       if (!focusedRef.current) return
       if (e.detail === 'terminal.copy') {
@@ -155,6 +174,8 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
       closed = true
       dataSub.dispose(); focusSub?.dispose?.(); blurSub?.dispose?.(); ro.disconnect()
       window.removeEventListener('hcw-terminal', onCommand)
+      el.removeEventListener('touchstart', touchStart, true)
+      el.removeEventListener('touchmove', touchMove, true)
       if (ws) { try { ws.send(JSON.stringify({ type: 'detach' })); ws.close() } catch {} }
       term.dispose()
     }
