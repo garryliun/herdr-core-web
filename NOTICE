@@ -1,0 +1,9 @@
+herdr-core-web includes design behavior, command definitions, fonts, and icons
+from the Herdr desktop app (https://github.com/herdrdev/herdr-app), Apache-2.0.
+Graphite theme values, command-palette fuzzy ranking, shortcut definitions,
+terminal key encodings, Geist/JetBrains Mono/Symbols Nerd Font, and program
+icons are derived or copied from that project. Their original license notices
+are retained under web/public/fonts and web/public/icons.
+
+This is an independent web client for herdr-core and is not affiliated with or
+endorsed by the official Herdr project.

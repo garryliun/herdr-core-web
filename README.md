@@ -8,11 +8,14 @@ herdr-core runs your programs in terminals that never die — close the window, 
 
 - **Live terminal list** with agent status (working / blocked / done / idle), updated in real time over `events.subscribe`.
 - **Full terminal view** (xterm.js) — attach, type, scroll, click links. Rendering and input are byte-faithful: this is the real terminal, not a text dump.
+- **Spaces, tabs, and split panes**, reconstructed from the same `herdr.space` / `herdr.tab` / `where` labels used by the desktop app. Right-click spaces and tabs to manage them.
+- **Command palette and place picker** with the desktop app's commands, groups, fuzzy ranking, recents, and macOS shortcuts. `⌘⇧P` opens commands; `⌘P` jumps between spaces/tabs.
+- **Desktop shortcuts** for tabs (`⌘T`, `⌘W`, `⌘1…9`), spaces (`⌘N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline.
 - **Launch** programs (`hc run`) from a quick modal with presets.
 - **Kill / remove** terminals from the sidebar.
-- **Mobile-friendly**: on-screen Esc/Tab/Ctrl-C/arrows and a command composer.
+- **Bundled Geist UI and JetBrains Mono + Nerd Symbols terminal fonts**, so the UI is consistent on machines without the fonts installed.
 
-The design language (Geist type, the `#0e0f11` palette, amber accent) follows the Herdr desktop app and herdr.dev.
+The Graphite theme, interaction model, command definitions, and key encodings follow the open-source Herdr desktop app. See `NOTICE`.
 
 ## Architecture
 
@@ -69,9 +72,7 @@ The bridge binds loopback by default and has **no auth of its own**. Put it behi
 
 ## Roadmap / not yet
 
-- Tab/pane splits (hc is a flat terminal model; grouping by cwd or parent is the likely mapping)
-- File upload into terminals (`terminal.put`)
-- Webfont bundling so the Nerd Font renders identically on clients without it installed
+- Files/Changes right panel (the GUI shows git changes per space)
 - Reconnect/resume polish on dropped attach streams
 
 ## License

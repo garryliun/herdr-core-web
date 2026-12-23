@@ -1,90 +1,98 @@
-import React from 'react'
-import { agentState, agentApp } from './spaces.js'
+import React, { useState } from 'react'
+import { agentState, agentApp, displayTitle } from './spaces.js'
+import { ProgramIcon, StatusMark } from './Icons.jsx'
 
-const STATUS_COLOR = {
-  working: 'var(--working)',
-  blocked: 'var(--blocked)',
-  done: 'var(--done)',
-  idle: 'var(--idle)',
-  unknown: 'var(--unknown)',
-  finished: 'var(--dim)',
-}
-
-export default function Sidebar({ spaces, currentSpace, onSelectSpace, onNew, onKill, connected, onSpaceMenu, onNewSpace }) {
-  // agents summary across all terminals (like the GUI's "Agents 3 / Idle 3")
+export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSpace, onSelectTerminal, onPalette, onKill, connected, onSpaceMenu, onNewSpace }) {
   const all = spaces.flatMap(sp => sp.terminals)
-  const live = all.filter(t => t.state === 'live')
-  const idleCount = live.filter(t => ['idle', 'unknown'].includes(agentState(t))).length
+  const agents = all.filter(t => t.state === 'live' && agentApp(t))
+  const needs = agents.filter(t => agentState(t) === 'blocked').length
 
   return (
-    <aside style={{
-      width: 236, minWidth: 236, background: 'var(--card)',
-      borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column',
-    }}>
-      {/* search / run bar */}
-      <div style={{ padding: '12px 12px 10px' }}>
-        <button onClick={onNew} style={{
-          width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
-          background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8,
-          color: 'var(--dim)', fontSize: 13,
+    <aside style={{ width: 268, minWidth: 268, background: 'var(--chrome)', borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '8px 8px 4px' }}>
+        <button onClick={onPalette} style={{
+          width: '100%', height: 28, display: 'flex', alignItems: 'center', gap: 8, padding: '0 9px',
+          background: 'var(--hover)', border: 'none', borderRadius: 7, color: 'var(--dim)', fontSize: 12.5,
         }}>
-          <SearchIcon /> Search or run
+          <HerdrMark /><span style={{ flex: 1, textAlign: 'left' }}>Search or run</span><span style={{ fontSize: 11 }}>⌘⇧P</span>
         </button>
       </div>
 
-      {/* Spaces */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-        <SectionLabel>Spaces</SectionLabel>
-        <button onClick={onNewSpace} title="New space" style={{ background: 'none', border: 'none', color: 'var(--dim)', fontSize: 15, cursor: 'pointer' }}>+</button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '1px 8px 0' }}>
+        <div style={{ height: 30, display: 'flex', alignItems: 'center', padding: '0 8px', fontSize: 11.5, fontWeight: 500, color: 'var(--dim)' }}>Spaces</div>
+        <button onClick={onNewSpace} title="New space" style={smallButton}>+</button>
       </div>
-      <div style={{ padding: '0 8px' }}>
+      <div style={{ padding: '0 8px', overflowY: 'auto', maxHeight: '42%' }}>
         {spaces.map(sp => {
-          const active = currentSpace && sp.key === currentSpace.key
-          const hasLive = sp.terminals.some(t => t.state === 'live')
-          return (
-            <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={(e) => onSpaceMenu(e, sp)}
-              style={{
-                width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px',
-                borderRadius: 8, border: 'none', marginBottom: 2, textAlign: 'left',
-                background: active ? 'var(--raised)' : 'transparent', cursor: 'pointer',
-              }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: hasLive ? 'var(--accent)' : 'var(--dim)', flexShrink: 0 }} />
-              <span style={{ fontSize: 13, fontWeight: active ? 500 : 400, color: active ? 'var(--fg)' : 'var(--mute)' }}>
-                {sp.name}
-              </span>
-              <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--dim)' }}>{sp.terminals.length}</span>
-            </button>
-          )
+          const active = currentSpace?.key === sp.key
+          return <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={e => onSpaceMenu(e, sp)} style={{
+            width: '100%', height: 30, display: 'flex', alignItems: 'center', gap: 9, padding: '0 8px',
+            borderRadius: 7, border: 'none', marginBottom: 2, textAlign: 'left', cursor: 'pointer',
+            background: active ? 'var(--selected)' : 'transparent', color: active ? 'var(--fg)' : 'var(--mute)',
+          }}>
+            <SpaceMark name={sp.name} />
+            <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sp.name}</span>
+          </button>
         })}
       </div>
 
-      {/* Agents summary */}
-      <div style={{ marginTop: 'auto', padding: '12px 16px', borderTop: '1px solid var(--line)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--mute)', marginBottom: 4 }}>
-          Agents <span style={{ color: 'var(--dim)' }}>{live.length}</span>
+      <div style={{ borderTop: '1px solid var(--line)', marginTop: 8, paddingTop: 4, minHeight: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ height: 30, display: 'flex', alignItems: 'center', gap: 6, padding: '0 16px', fontSize: 11.5, fontWeight: 500, color: 'var(--dim)' }}>
+          Agents <span>{agents.length}</span>{needs > 0 && <span style={{ color: 'var(--blocked)' }}>{needs} need{needs === 1 ? 's' : ''} you</span>}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--dim)' }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', border: '1px solid var(--dim)' }} />
-          Idle <span>{idleCount}</span>
+        <div style={{ overflowY: 'auto', padding: '0 8px 8px' }}>
+          <AgentSection title="Needs you" status="blocked" agents={agents} selected={selectedPane} onSelect={onSelectTerminal} />
+          <AgentSection title="Done" status="done" agents={agents} selected={selectedPane} onSelect={onSelectTerminal} />
+          <AgentSection title="Working" status="working" agents={agents} selected={selectedPane} onSelect={onSelectTerminal} />
+          <AgentSection title="Idle" status="idle" agents={agents} selected={selectedPane} onSelect={onSelectTerminal} collapsible />
         </div>
       </div>
 
-      <footer style={{ padding: '10px 16px', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? 'var(--done)' : 'var(--danger)' }} />
-        {connected ? 'This computer' : 'disconnected'}
+      <footer style={{ height: 40, padding: '0 8px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', fontSize: 12.5, color: 'var(--mute)' }}>
+          <MonitorIcon />This computer<span style={{ color: 'var(--dim)', fontSize: 11 }}>⌄</span>
+        </div>
+        <span title={connected ? 'Connected' : 'Disconnected'} style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? 'var(--done)' : 'var(--danger)', marginRight: 8 }} />
       </footer>
     </aside>
   )
 }
 
-function SectionLabel({ children }) {
-  return <div style={{ padding: '6px 16px', fontSize: 11, color: 'var(--dim)', textTransform: 'uppercase', letterSpacing: 0.6 }}>{children}</div>
+function AgentSection({ title, status, agents, selected, onSelect, collapsible = false }) {
+  const [open, setOpen] = useState(!collapsible)
+  const list = agents.filter(t => {
+    const s = agentState(t)
+    return status === 'idle' ? ['idle', 'unknown'].includes(s) : s === status
+  })
+  if (!list.length) return null
+  return <div>
+    <button onClick={() => collapsible && setOpen(v => !v)} style={{ width: '100%', height: 28, display: 'flex', alignItems: 'center', gap: 7, padding: '0 8px', background: 'none', border: 'none', color: 'var(--dim)', fontSize: 11.5 }}>
+      {collapsible && <span style={{ fontSize: 9 }}>{open ? '▾' : '▸'}</span>}{title}<span>{list.length}</span>
+    </button>
+    {open && list.map(t => <button key={t.address} onClick={() => onSelect(t.address)} style={{
+      width: '100%', minHeight: 36, display: 'flex', alignItems: 'center', gap: 9, padding: '5px 8px',
+      background: selected === t.address ? 'var(--selected)' : 'transparent', border: 'none', borderRadius: 7,
+      color: 'var(--mute)', textAlign: 'left', cursor: 'pointer',
+    }}>
+      <ProgramIcon app={agentApp(t)} size={14} />
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 12.5, color: 'var(--fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayTitle(t)}</span>
+        <span className="mono" style={{ display: 'block', fontSize: 10.5, color: 'var(--dim)' }}>{t.address}</span>
+      </span>
+      <StatusMark status={agentState(t)} />
+    </button>)}
+  </div>
 }
 
-function SearchIcon() {
-  return (
-    <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-      <circle cx={11} cy={11} r={7} /><path d="m20 20-3.5-3.5" />
-    </svg>
-  )
+function SpaceMark({ name }) {
+  return <span style={{ width: 15, height: 15, borderRadius: 4, background: 'var(--done)', color: '#101114', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, flexShrink: 0 }}>
+    {[...name][0]?.toUpperCase() || '?'}
+  </span>
 }
+function HerdrMark() {
+  return <span style={{ width: 16, height: 16, borderRadius: 4, background: 'var(--amber)', color: '#101114', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11 }}>H</span>
+}
+function MonitorIcon() {
+  return <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}><rect x={3} y={4} width={18} height={12} rx={2} /><path d="M8 20h8M12 16v4" /></svg>
+}
+const smallButton = { width: 26, height: 26, borderRadius: 7, background: 'none', border: 'none', color: 'var(--dim)', fontSize: 16 }

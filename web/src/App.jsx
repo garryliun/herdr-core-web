@@ -1,18 +1,39 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react'
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import TerminalView from './TerminalView.jsx'
 import Sidebar from './Sidebar.jsx'
 import ContextMenu from './ContextMenu.jsx'
-import { buildSpaces, displayTitle } from './spaces.js'
+import CommandPalette from './CommandPalette.jsx'
+import { buildSpaces, agentState, agentApp, displayTitle } from './spaces.js'
+import { ProgramIcon, StatusMark } from './Icons.jsx'
+
+const newId = (p) => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 
 export default function App() {
   const [terminals, setTerminals] = useState([])
-  const [selectedSpace, setSelectedSpace] = useState(null)
-  const [selectedTab, setSelectedTab] = useState(null)
+  const [selectedSpace, setSelectedSpace] = useState(() => localStorage.getItem('hcw.space'))
+  const [selectedTab, setSelectedTab] = useState(() => localStorage.getItem('hcw.tab'))
+  const [selectedPane, setSelectedPane] = useState(null)
   const [connected, setConnected] = useState(false)
   const [showNew, setShowNew] = useState(false)
-  const [menu, setMenu] = useState(null) // {x,y,items}
+  const [showHelp, setShowHelp] = useState(false)
+  const [palette, setPalette] = useState(null) // commands | places
+  const [menu, setMenu] = useState(null)
+  const [sidebar, setSidebar] = useState(() => localStorage.getItem('hcw.sidebar') !== '0')
+  const [zoomedPane, setZoomedPane] = useState(null)
+  const [uiZoom, setUiZoom] = useState(() => Number(localStorage.getItem('hcw.zoom')) || 1)
+  const actions = useRef({})
 
   const spaces = useMemo(() => buildSpaces(terminals), [terminals])
+  const currentSpace = useMemo(() =>
+    spaces.find(s => s.key === selectedSpace) || spaces.find(s => s.terminals.some(t => t.state === 'live')) || spaces[0] || null,
+  [spaces, selectedSpace])
+  const currentTab = useMemo(() => {
+    if (!currentSpace) return null
+    return currentSpace.tabs.find(t => t.key === selectedTab) || currentSpace.tabs.find(t => t.terminals.some(x => x.state === 'live')) || currentSpace.tabs[0] || null
+  }, [currentSpace, selectedTab])
+  const panes = useMemo(() => currentTab?.terminals || [], [currentTab])
+  const activePane = panes.find(t => t.address === selectedPane) || panes.find(t => t.state === 'live') || panes[0] || null
 
   const refresh = useCallback(async () => {
     try {
@@ -24,7 +45,6 @@ export default function App() {
   }, [])
 
   useEffect(() => { refresh() }, [refresh])
-
   useEffect(() => {
     let ws, retry, closed = false
     const connect = () => {
@@ -35,266 +55,286 @@ export default function App() {
       ws.onerror = () => ws.close()
     }
     connect()
-    return () => { closed = true; clearTimeout(retry); ws && ws.close() }
+    return () => { closed = true; clearTimeout(retry); ws?.close() }
   }, [refresh])
 
-  // current space: prefer selection, else first with live terminals, else first
-  const currentSpace = useMemo(() => {
-    if (selectedSpace) {
-      const s = spaces.find(sp => sp.key === selectedSpace)
-      if (s) return s
+  useEffect(() => { if (currentSpace) { setSelectedSpace(currentSpace.key); localStorage.setItem('hcw.space', currentSpace.key) } }, [currentSpace?.key])
+  useEffect(() => { if (currentTab) { setSelectedTab(currentTab.key); localStorage.setItem('hcw.tab', currentTab.key) } }, [currentTab?.key])
+  useEffect(() => { if (activePane) setSelectedPane(activePane.address) }, [activePane?.address])
+  useEffect(() => { localStorage.setItem('hcw.sidebar', sidebar ? '1' : '0') }, [sidebar])
+  useEffect(() => { localStorage.setItem('hcw.zoom', String(uiZoom)) }, [uiZoom])
+
+  const api = async (path, body) => {
+    const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.error || `request failed: ${r.status}`)
+    return d
+  }
+  const setLabels = (addr, labels) => api('/api/label', { terminal: addr, labels })
+  const kill = async (addr) => { await api(`/api/kill?terminal=${encodeURIComponent(addr)}`); refresh() }
+
+  const selectTerminal = useCallback((addr) => {
+    for (const sp of spaces) for (const tb of sp.tabs) {
+      if (tb.terminals.some(t => t.address === addr)) {
+        setSelectedSpace(sp.key); setSelectedTab(tb.key); setSelectedPane(addr); setZoomedPane(null)
+        return
+      }
     }
-    return spaces.find(sp => sp.terminals.some(t => t.state === 'live')) || spaces[0] || null
-  }, [spaces, selectedSpace])
+  }, [spaces])
 
-  // current tab within the space
-  const currentTab = useMemo(() => {
-    if (!currentSpace) return null
-    if (selectedTab) {
-      const tb = currentSpace.tabs.find(t => t.key === selectedTab)
-      if (tb) return tb
+  const createTerminal = useCallback(async ({ line = '', name = '', space = currentSpace, tab = currentTab, newTab = true, tabName = '' }) => {
+    const d = await api('/api/run', { line, name: name || undefined, cwd: space?.terminals[0]?.cwd || tab?.terminals[0]?.cwd })
+    const addr = d.address || d.terminal?.address
+    if (addr && space) {
+      const targetTab = newTab ? newId('tb') : tab?.key
+      const targetName = newTab ? (tabName || String(space.tabs.length + 1)) : tab.name
+      await setLabels(addr, { where: `${space.name} / ${targetName}`, 'herdr.space': space.key, 'herdr.tab': targetTab })
+      setSelectedSpace(space.key); setSelectedTab(targetTab); setSelectedPane(addr); setZoomedPane(null)
     }
-    return currentSpace.tabs.find(tb => tb.terminals.some(t => t.state === 'live')) || currentSpace.tabs[0] || null
-  }, [currentSpace, selectedTab])
+    await refresh()
+    return addr
+  }, [currentSpace, currentTab, refresh])
 
-  // a tab shows its first (or focused) terminal; later: split panes
-  const activeTerminal = currentTab?.terminals.find(t => t.state === 'live') || currentTab?.terminals[0] || null
-
-  const selectSpace = (key) => { setSelectedSpace(key); setSelectedTab(null) }
-
-  const launch = async (line, name) => {
-    setShowNew(false)
-    try {
-      const r = await fetch('/api/run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ line, name: name || undefined, cwd: currentSpace?.terminals[0]?.cwd }),
-      })
-      await refresh()
-    } catch (e) { console.error(e) }
-  }
-
-  const kill = async (addr) => {
-    await fetch(`/api/kill?terminal=${encodeURIComponent(addr)}`, { method: 'POST' })
+  const newSpace = useCallback(async () => {
+    const name = prompt('New space name', 'Space')
+    if (!name) return
+    const d = await api('/api/run', { line: '' })
+    const addr = d.address || d.terminal?.address
+    if (addr) {
+      const sk = newId('spc'), tk = newId('tb')
+      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': tk })
+      setSelectedSpace(sk); setSelectedTab(tk); setSelectedPane(addr)
+    }
     refresh()
-  }
+  }, [refresh])
 
-  const setLabels = async (addr, labels) => {
-    await fetch('/api/label', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ terminal: addr, labels }),
-    })
-    refresh()
-  }
-
-  const newId = (p) => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
-
-  // ---- space operations ----
   const renameSpace = async (space) => {
     const name = prompt('Rename space', space.name)
     if (!name || name === space.name) return
-    // rewrite the `where` display label on every terminal in the space
     await Promise.all(space.terminals.map(t => {
       const tab = (t.labels?.where || '').split(' / ')[1] || t.title || ''
       return setLabels(t.address, { where: tab ? `${name} / ${tab}` : name })
     }))
+    refresh()
   }
-
   const closeSpace = async (space) => {
-    if (!confirm(`Close space "${space.name}" and kill its ${space.terminals.length} terminals?`)) return
+    if (!confirm(`Close space “${space.name}” and kill its ${space.terminals.length} terminals?`)) return
     await Promise.all(space.terminals.map(t => kill(t.address)))
   }
-
-  // ---- tab operations ----
   const renameTab = async (space, tab) => {
     const name = prompt('Rename tab', tab.name)
     if (!name || name === tab.name) return
     await Promise.all(tab.terminals.map(t => setLabels(t.address, { where: `${space.name} / ${name}` })))
-  }
-
-  const newTabInSpace = async (space) => {
-    const name = prompt('New tab name', `${space.tabs.length + 1}`)
-    if (!name) return
-    const r = await fetch('/api/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ line: '', cwd: space.terminals[0]?.cwd }),
-    })
-    const d = await r.json()
-    const addr = d.address || d.terminal?.address
-    if (addr) {
-      await setLabels(addr, {
-        where: `${space.name} / ${name}`,
-        'herdr.space': space.key,
-        'herdr.tab': newId('tb'),
-      })
-    }
     refresh()
   }
-
-  const newSpace = async () => {
-    const name = prompt('New space name', 'Space')
-    if (!name) return
-    const r = await fetch('/api/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ line: '' }),
-    })
-    const d = await r.json()
-    const addr = d.address || d.terminal?.address
-    if (addr) {
-      const sk = newId('spc')
-      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': newId('tb') })
-      setSelectedSpace(sk); setSelectedTab(null)
-    }
-    refresh()
-  }
-
   const closeTab = async (space, tab) => {
-    if (!confirm(`Close tab "${tab.name}" and kill its terminals?`)) return
+    if (!tab || !confirm(`Close tab “${tab.name}” and kill its terminals?`)) return
     await Promise.all(tab.terminals.map(t => kill(t.address)))
   }
+  const cycleTab = (d) => {
+    if (!currentSpace?.tabs.length) return
+    const i = currentSpace.tabs.findIndex(t => t.key === currentTab?.key)
+    setSelectedTab(currentSpace.tabs[(i + d + currentSpace.tabs.length) % currentSpace.tabs.length].key)
+    setSelectedPane(null); setZoomedPane(null)
+  }
+  const cycleSpace = (d) => {
+    if (!spaces.length) return
+    const i = spaces.findIndex(s => s.key === currentSpace?.key)
+    setSelectedSpace(spaces[(i + d + spaces.length) % spaces.length].key)
+    setSelectedTab(null); setSelectedPane(null); setZoomedPane(null)
+  }
+  const cycleAgent = (d) => {
+    const agents = spaces.flatMap(s => s.terminals).filter(t => t.state === 'live' && agentApp(t))
+    if (!agents.length) return
+    const i = agents.findIndex(t => t.address === activePane?.address)
+    selectTerminal(agents[(i + d + agents.length) % agents.length].address)
+  }
+  const terminalEvent = (action) => window.dispatchEvent(new CustomEvent('hcw-terminal', { detail: action }))
+
+  const run = useCallback((name) => {
+    switch (name) {
+      case 'app.palette': setPalette(v => v === 'commands' ? null : 'commands'); break
+      case 'app.picker': setPalette(v => v === 'places' ? null : 'places'); break
+      case 'tab.new': case 'terminal.open': createTerminal({ newTab: true }); break
+      case 'tab.close': closeTab(currentSpace, currentTab); break
+      case 'tab.rename': currentSpace && currentTab && renameTab(currentSpace, currentTab); break
+      case 'tab.next': cycleTab(1); break
+      case 'tab.prev': cycleTab(-1); break
+      case 'space.new': newSpace(); break
+      case 'space.rename': currentSpace && renameSpace(currentSpace); break
+      case 'space.close': currentSpace && closeSpace(currentSpace); break
+      case 'space.next': cycleSpace(1); break
+      case 'space.prev': cycleSpace(-1); break
+      case 'agent.next': cycleAgent(1); break
+      case 'agent.prev': cycleAgent(-1); break
+      case 'pane.split:right': case 'pane.split:down': createTerminal({ newTab: false }); break
+      case 'pane.close': activePane && kill(activePane.address); break
+      case 'pane.zoom': setZoomedPane(z => z ? null : activePane?.address); break
+      case 'pane.go:left': case 'pane.go:up': case 'pane.go:right': case 'pane.go:down': {
+        const d = name.endsWith('left') || name.endsWith('up') ? -1 : 1
+        const i = panes.findIndex(t => t.address === activePane?.address)
+        if (panes.length) setSelectedPane(panes[(i + d + panes.length) % panes.length].address)
+        break
+      }
+      case 'layout.toggle:sidebar': setSidebar(v => !v); break
+      case 'terminal.search': case 'terminal.copy': case 'terminal.paste': terminalEvent(name); break
+      case 'app.help': setShowHelp(true); break
+      case 'app.zoom_in': setUiZoom(z => clamp(z + .1, .7, 1.6)); break
+      case 'app.zoom_out': setUiZoom(z => clamp(z - .1, .7, 1.6)); break
+      case 'app.zoom_reset': setUiZoom(1); break
+      default:
+        if (name.startsWith('tab.select:')) {
+          const t = currentSpace?.tabs[Number(name.split(':')[1]) - 1]; if (t) setSelectedTab(t.key)
+        } else if (name.startsWith('space.select:')) {
+          const s = spaces[Number(name.split(':')[1]) - 1]; if (s) setSelectedSpace(s.key)
+        }
+    }
+  }, [createTerminal, currentSpace, currentTab, activePane, panes, spaces, selectTerminal, newSpace, refresh])
+
+  actions.current = { run, modal: Boolean(palette || showNew || showHelp || menu) }
+  useEffect(() => {
+    const onKey = (e) => {
+      const action = shortcutFor(e)
+      if (!action) return
+      if (actions.current.modal && action !== 'app.palette') return
+      e.preventDefault(); e.stopPropagation()
+      actions.current.run(action)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  const places = spaces.flatMap(sp => [
+    { id: `space:${sp.key}`, name: `space ${sp.name}`, title: sp.name, group: 'Spaces', words: 'space workspace', action: () => { setSelectedSpace(sp.key); setSelectedTab(null) } },
+    ...sp.tabs.map(tb => ({ id: `tab:${tb.key}`, name: `tab ${sp.name} ${tb.title}`, title: `${sp.name} / ${tb.title || tb.name}`, group: 'Tabs', words: 'tab terminal', action: () => { setSelectedSpace(sp.key); setSelectedTab(tb.key) } })),
+  ])
+
+  const shownPanes = zoomedPane && panes.some(t => t.address === zoomedPane) ? panes.filter(t => t.address === zoomedPane) : panes
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* top tab strip, like the Herdr titlebar tabs */}
-      <TabStrip
-        space={currentSpace}
-        currentTab={currentTab}
-        onSelectTab={setSelectedTab}
-        onNew={() => setShowNew(true)}
-        onTabMenu={(e, tb) => {
-          e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY, items: [
-            { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
-            { label: 'New tab', onClick: () => newTabInSpace(currentSpace) },
-            '-',
-            { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
-          ]})
-        }}
-      />
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', zoom: uiZoom }}>
+      <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab} onNew={() => setShowNew(true)}
+        onCloseTab={tb => closeTab(currentSpace, tb)}
+        onTabMenu={(e, tb) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
+          { label: 'New tab', onClick: () => createTerminal({ space: currentSpace, newTab: true }) }, '-',
+          { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
+        ] }) }} />
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        <Sidebar
-          spaces={spaces}
-          currentSpace={currentSpace}
-          onSelectSpace={selectSpace}
-          onNew={() => setShowNew(true)}
-          onKill={kill}
-          connected={connected}
-          onSpaceMenu={(e, sp) => {
-            e.preventDefault()
-            setMenu({ x: e.clientX, y: e.clientY, items: [
-              { label: 'New space', onClick: newSpace },
-              { label: 'New tab', onClick: () => newTabInSpace(sp) },
-              '-',
-              { label: 'Rename space', onClick: () => renameSpace(sp) },
-              { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
-            ]})
-          }}
-          onNewSpace={newSpace}
-        />
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          {activeTerminal ? (
-            <TerminalView key={activeTerminal.address} terminal={activeTerminal} tabName={currentTab?.name} />
-          ) : (
-            <EmptyState onNew={() => setShowNew(true)} connected={connected} />
-          )}
+        {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
+          onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null) }}
+          onSelectTerminal={selectTerminal} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
+          onPalette={() => setPalette('commands')}
+          onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
+            { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
+          ] }) }} onNewSpace={newSpace} />}
+        <main style={{ flex: 1, display: 'grid', minWidth: 0, minHeight: 0, gap: 1, background: 'var(--line)',
+          gridTemplateColumns: shownPanes.length > 1 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+          gridAutoRows: 'minmax(0, 1fr)' }}>
+          {shownPanes.length ? shownPanes.map(t => (
+            <div key={t.address} onMouseDownCapture={() => setSelectedPane(t.address)} style={{
+              minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)',
+              outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
+            }}>
+              <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address} />
+            </div>
+          )) : <EmptyState onNew={() => setShowNew(true)} connected={connected} />}
         </main>
       </div>
-      {showNew && <NewTerminalModal onLaunch={launch} onClose={() => setShowNew(false)} />}
+      {showNew && <NewTerminalModal onLaunch={(line, name) => { setShowNew(false); createTerminal({ line, name, newTab: true }) }} onClose={() => setShowNew(false)} />}
+      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+      {palette && <CommandPalette key={palette} mode={palette} places={places} onClose={() => setPalette(null)}
+        onRun={entry => palette === 'places' ? entry.action?.() : run(entry.name)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   )
 }
 
-function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu }) {
-  if (!space) return <div style={{ height: 40, background: 'var(--card)', borderBottom: '1px solid var(--line)' }} />
+function shortcutFor(e) {
+  let key = e.key.toLowerCase()
+  if (key === ' ') key = 'space'
+  if (e.shiftKey) key = ({ '}': ']', '{': '[', '?': '/', '+': '=' })[key] || key
+  const combo = `${e.metaKey ? 'cmd-' : ''}${e.ctrlKey ? 'ctrl-' : ''}${e.altKey ? 'alt-' : ''}${e.shiftKey ? 'shift-' : ''}${key}`
+  const inTerminal = e.target?.closest?.('.xterm')
+  const map = {
+    'cmd-shift-p': 'app.palette', 'cmd-p': 'app.picker',
+    'cmd-t': 'tab.new', 'cmd-w': 'tab.close', 'f2': 'tab.rename',
+    'ctrl-tab': 'tab.next', 'ctrl-shift-tab': 'tab.prev', 'cmd-shift-]': 'tab.next', 'cmd-shift-[': 'tab.prev',
+    'cmd-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
+    'cmd-]': 'agent.next', 'cmd-[': 'agent.prev',
+    'cmd-d': 'pane.split:right', 'cmd-shift-d': 'pane.split:down', 'cmd-shift-w': 'pane.close', 'cmd-shift-enter': 'pane.zoom',
+    'cmd-alt-arrowleft': 'pane.go:left', 'cmd-alt-arrowright': 'pane.go:right', 'cmd-alt-arrowup': 'pane.go:up', 'cmd-alt-arrowdown': 'pane.go:down',
+    'cmd-b': 'layout.toggle:sidebar', 'cmd-/': 'app.help', 'cmd-shift-/': 'app.help',
+    'cmd-=': 'app.zoom_in', 'cmd--': 'app.zoom_out', 'cmd-0': 'app.zoom_reset',
+  }
+  for (let i = 1; i <= 9; i++) { map[`cmd-${i}`] = `tab.select:${i}`; map[`ctrl-${i}`] = `space.select:${i}` }
+  if (inTerminal) Object.assign(map, { 'cmd-f': 'terminal.search', 'cmd-c': 'terminal.copy', 'cmd-v': 'terminal.paste' })
+  return map[combo] || null
+}
+
+function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab }) {
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 2, height: 40, padding: '0 8px',
-      background: 'var(--card)', borderBottom: '1px solid var(--line)', overflowX: 'auto',
-    }}>
-      {space.tabs.map(tb => {
-        const active = currentTab && tb.key === currentTab.key
+    <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 46, padding: '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
+      {space?.tabs.map(tb => {
+        const active = currentTab?.key === tb.key
         const t = tb.terminals[0]
-        return (
-          <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={(e) => onTabMenu(e, tb)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 7, padding: '5px 12px',
-              borderRadius: 7, border: 'none', fontSize: 13, whiteSpace: 'nowrap',
-              background: active ? 'var(--raised)' : 'transparent',
-              color: active ? 'var(--fg)' : 'var(--mute)',
-            }}>
-            <TabIcon app={t?.status?.app || t?.agent} />
-            {tb.title || tb.name}
-          </button>
-        )
+        const st = agentState(t || {})
+        return <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={e => onTabMenu(e, tb)} style={{
+          height: 29, display: 'flex', alignItems: 'center', gap: 7, padding: '0 10px', borderRadius: 7,
+          border: `1px solid ${active ? 'var(--line)' : 'transparent'}`, background: active ? 'var(--raised)' : 'transparent',
+          color: active ? 'var(--fg)' : 'var(--mute)', fontSize: 12.8, whiteSpace: 'nowrap',
+        }}>
+          <ProgramIcon app={agentApp(t || {})} />
+          <span style={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{tb.title || tb.name}</span>
+          {['working', 'blocked', 'done'].includes(st) && <StatusMark status={st} />}
+          {active && <span onClick={e => { e.stopPropagation(); onCloseTab(tb) }} style={{ color: 'var(--dim)', marginLeft: 2 }}>×</span>}
+        </button>
       })}
-      <button onClick={onNew} style={{ background: 'none', border: 'none', color: 'var(--mute)', fontSize: 17, padding: '4px 8px' }}>+</button>
+      <button onClick={onNew} title="New tab" style={{ width: 26, height: 26, background: 'none', border: 'none', color: 'var(--dim)', fontSize: 17 }}>+</button>
     </div>
   )
-}
-
-function TabIcon({ app }) {
-  const color = appColor(app)
-  return <span style={{ width: 7, height: 7, borderRadius: 2, background: color, flexShrink: 0 }} />
-}
-
-export function appColor(app) {
-  switch ((app || '').toLowerCase()) {
-    case 'pi': return '#b4befe'
-    case 'claude': return '#e8912a'
-    case 'codex': return '#a6e3a1'
-    case 'hermes': return '#cba6f7'
-    default: return '#5d6168'
-  }
 }
 
 function EmptyState({ onNew, connected }) {
-  return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-      <div style={{ color: 'var(--mute)', fontSize: 15 }}>
-        {connected ? 'No terminal in this tab' : 'Connecting to herdr-core…'}
-      </div>
-      <button onClick={onNew} style={primaryBtn}>New terminal</button>
-    </div>
-  )
+  return <div style={{ gridColumn: '1/-1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, background: 'var(--bg)' }}>
+    <div style={{ color: 'var(--mute)' }}>{connected ? 'No terminal in this tab' : 'Connecting to herdr-core…'}</div>
+    <button onClick={onNew} style={primaryBtn}>New terminal</button>
+  </div>
 }
 
-const primaryBtn = { background: 'var(--fg)', color: 'var(--bg)', border: 'none', borderRadius: 999, padding: '8px 18px', fontWeight: 500, fontSize: 14 }
-
-import { useRef } from 'react'
 function NewTerminalModal({ onLaunch, onClose }) {
   const [line, setLine] = useState('')
   const [name, setName] = useState('')
   const inputRef = useRef(null)
   useEffect(() => { inputRef.current?.focus() }, [])
-  const presets = [
-    { label: 'Shell', line: '' }, { label: 'pi', line: 'pi' },
-    { label: 'claude', line: 'claude' }, { label: 'codex', line: 'codex' }, { label: 'htop', line: 'htop' },
-  ]
-  return (
-    <div style={overlay} onClick={onClose}>
-      <div style={modal} onClick={e => e.stopPropagation()}>
-        <h3 style={{ marginBottom: 16, fontWeight: 600 }}>New terminal</h3>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-          {presets.map(p => (
-            <button key={p.label} onClick={() => onLaunch(p.line, p.label === 'Shell' ? '' : p.label)} style={presetBtn}>{p.label}</button>
-          ))}
-        </div>
-        <form onSubmit={e => { e.preventDefault(); onLaunch(line, name) }}>
-          <input ref={inputRef} className="mono" placeholder="Command (e.g. fish, npm run dev)"
-            value={line} onChange={e => setLine(e.target.value)} style={inputStyle} />
-          <input placeholder="Name (optional)" value={name} onChange={e => setName(e.target.value)}
-            style={{ ...inputStyle, marginTop: 8 }} />
-          <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
-            <button type="button" onClick={onClose} style={ghostBtn}>Cancel</button>
-            <button type="submit" style={primaryBtn}>Launch</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
+  const presets = [{ label: 'Shell', line: '' }, { label: 'pi', line: 'pi' }, { label: 'claude', line: 'claude' }, { label: 'codex', line: 'codex' }, { label: 'htop', line: 'htop' }]
+  return <div style={overlay} onClick={onClose}><div style={modal} onClick={e => e.stopPropagation()}>
+    <h3 style={{ marginBottom: 16, fontWeight: 600 }}>New terminal</h3>
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>{presets.map(p => <button key={p.label} onClick={() => onLaunch(p.line, p.label === 'Shell' ? '' : p.label)} style={presetBtn}>{p.label}</button>)}</div>
+    <form onSubmit={e => { e.preventDefault(); onLaunch(line, name) }}>
+      <input ref={inputRef} className="mono" placeholder="Command (e.g. fish, npm run dev)" value={line} onChange={e => setLine(e.target.value)} style={inputStyle} />
+      <input placeholder="Name (optional)" value={name} onChange={e => setName(e.target.value)} style={{ ...inputStyle, marginTop: 8 }} />
+      <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}><button type="button" onClick={onClose} style={ghostBtn}>Cancel</button><button type="submit" style={primaryBtn}>Launch</button></div>
+    </form>
+  </div></div>
 }
-const overlay = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }
-const modal = { background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12, padding: 24, width: 440, maxWidth: '92vw' }
-const inputStyle = { width: '100%', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', color: 'var(--fg)', fontSize: 14, outline: 'none' }
+
+function HelpModal({ onClose }) {
+  const groups = [
+    ['General', [['⌘⇧P', 'Command palette'], ['⌘P', 'Go to space or tab'], ['⌘B', 'Toggle sidebar'], ['⌘/', 'This help']]],
+    ['Tabs & spaces', [['⌘T / ⌘W', 'New / close tab'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
+    ['Panes & agents', [['⌘D / ⌘⇧D', 'Split right / down'], ['⌘⇧W', 'Close pane'], ['⌘⇧↩', 'Zoom pane'], ['⌘⌥ arrows', 'Focus pane'], ['⌘] / ⌘[', 'Next / previous agent']]],
+  ]
+  return <div style={overlay} onClick={onClose}><div style={{ ...modal, width: 500 }} onClick={e => e.stopPropagation()}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 18 }}><h3>Keyboard shortcuts</h3><button onClick={onClose} style={ghostBtn}>Esc</button></div>
+    {groups.map(([name, rows]) => <div key={name} style={{ marginBottom: 16 }}><div style={{ color: 'var(--dim)', fontSize: 11, marginBottom: 6 }}>{name}</div>{rows.map(([k, v]) => <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: 13 }}><span style={{ color: 'var(--mute)' }}>{v}</span><span className="mono" style={{ color: 'var(--fg)' }}>{k}</span></div>)}</div>)}
+  </div></div>
+}
+
+const primaryBtn = { background: 'var(--fg)', color: 'var(--bg)', border: 'none', borderRadius: 999, padding: '8px 18px', fontWeight: 500, fontSize: 13 }
+const overlay = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70 }
+const modal = { background: 'var(--popover)', border: '1px solid var(--line)', borderRadius: 12, padding: 24, width: 440, maxWidth: '92vw', maxHeight: '85vh', overflowY: 'auto' }
+const inputStyle = { width: '100%', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', color: 'var(--fg)', fontSize: 13, outline: 'none' }
 const presetBtn = { background: 'var(--raised)', border: '1px solid var(--line)', color: 'var(--fg)', borderRadius: 8, padding: '6px 14px', fontSize: 13 }
-const ghostBtn = { background: 'transparent', border: '1px solid var(--line)', color: 'var(--mute)', borderRadius: 999, padding: '8px 18px', fontSize: 14 }
+const ghostBtn = { background: 'transparent', border: '1px solid var(--line)', color: 'var(--mute)', borderRadius: 999, padding: '6px 14px', fontSize: 12 }

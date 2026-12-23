@@ -1,38 +1,67 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/Geist.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono-Variable.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Symbols Nerd Font';
+  src: url('/fonts/SymbolsNerdFont-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+/* Herdr's default Graphite theme, resolved exactly as herdr-app/settings.rs. */
 :root {
-  --bg: #0e0f11;
-  --card: #131416;
-  --raised: #1a1c1f;
-  --line: #1f2125;
-  --fg: #f3f3f4;
-  --mute: #8a8e96;
-  --dim: #5d6168;
+  --bg: #17191d;
+  --card: #101114;
+  --chrome: #101114;
+  --canvas: #131518;
+  --popover: #25272b;
+  --raised: #2c2e31;
+  --line: #ffffff18;
+  --fg: #eeeeef;
+  --mute: #98999b;
+  --dim: #696a6d;
   --amber: #e8912a;
-  --working: #89b4fa;
-  --blocked: #e8912a;
-  --done: #a6e3a1;
-  --idle: #5d6168;
-  --unknown: #5d6168;
-  --accent: #b4befe;
-  --danger: #f38ba8;
+  --working: #e5c07b;
+  --blocked: #f0705f;
+  --done: #76a8ff;
+  --idle: #696a6d;
+  --unknown: #696a6d;
+  --accent: #96b2d7;
+  --danger: #f0705f;
+  --hover: #ffffff0e;
+  --selected: #ffffff17;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
-
 html, body, #root { height: 100%; }
-
 body {
   background: var(--bg);
   color: var(--fg);
   font-family: 'Geist', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
-  font-size: 14px;
+  font-size: 13px;
   overflow: hidden;
 }
-
-.mono { font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, monospace; }
-
-button { font-family: inherit; cursor: pointer; }
-
+.mono { font-family: 'JetBrains Mono', 'Symbols Nerd Font', ui-monospace, monospace; }
+button, input { font-family: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+.hcw-spinner {
+  display: inline-block; flex-shrink: 0; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--working) 30%, transparent);
+  border-top-color: var(--working);
+  animation: hcw-spin .9s linear infinite;
+}
+@keyframes hcw-spin { to { transform: rotate(360deg); } }
