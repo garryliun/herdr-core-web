@@ -1,0 +1,38 @@
+:root {
+  --bg: #0e0f11;
+  --card: #131416;
+  --raised: #1a1c1f;
+  --line: #1f2125;
+  --fg: #f3f3f4;
+  --mute: #8a8e96;
+  --dim: #5d6168;
+  --amber: #e8912a;
+  --working: #89b4fa;
+  --blocked: #e8912a;
+  --done: #a6e3a1;
+  --idle: #5d6168;
+  --unknown: #5d6168;
+  --accent: #b4befe;
+  --danger: #f38ba8;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Geist', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+  overflow: hidden;
+}
+
+.mono { font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, monospace; }
+
+button { font-family: inherit; cursor: pointer; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
