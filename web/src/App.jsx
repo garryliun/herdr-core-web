@@ -3,8 +3,10 @@ import TerminalView from './TerminalView.jsx'
 import Sidebar from './Sidebar.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import CommandPalette from './CommandPalette.jsx'
+import NewMenu from './NewMenu.jsx'
 import { buildSpaces, agentState, agentApp, displayTitle } from './spaces.js'
 import { ProgramIcon, StatusMark } from './Icons.jsx'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 
 const newId = (p) => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
@@ -16,15 +18,27 @@ export default function App() {
   const [selectedPane, setSelectedPane] = useState(null)
   const [connected, setConnected] = useState(false)
   const [showNew, setShowNew] = useState(false)
+  const [newMenuAnchor, setNewMenuAnchor] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
   const [palette, setPalette] = useState(null) // commands | places
   const [menu, setMenu] = useState(null)
   const [sidebar, setSidebar] = useState(() => localStorage.getItem('hcw.sidebar') !== '0')
   const [zoomedPane, setZoomedPane] = useState(null)
   const [uiZoom, setUiZoom] = useState(() => Number(localStorage.getItem('hcw.zoom')) || 1)
+  const [tabOrders, setTabOrders] = useState(() => { try { return JSON.parse(localStorage.getItem('hcw.tabOrders') || '{}') } catch { return {} } })
+  const [paneDirections, setPaneDirections] = useState(() => { try { return JSON.parse(localStorage.getItem('hcw.paneDirections') || '{}') } catch { return {} } })
   const actions = useRef({})
+  const looked = useRef(new Map())
+  const [looking, setLooking] = useState(() => !document.hidden && document.hasFocus())
 
-  const spaces = useMemo(() => buildSpaces(terminals), [terminals])
+  const spaces = useMemo(() => buildSpaces(terminals).map(sp => {
+    const order = tabOrders[sp.key]
+    if (!order?.length) return sp
+    return { ...sp, tabs: [...sp.tabs].sort((a, b) => {
+      const ai = order.indexOf(a.key), bi = order.indexOf(b.key)
+      return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi)
+    }) }
+  }), [terminals, tabOrders])
   const currentSpace = useMemo(() =>
     spaces.find(s => s.key === selectedSpace) || spaces.find(s => s.terminals.some(t => t.state === 'live')) || spaces[0] || null,
   [spaces, selectedSpace])
@@ -63,6 +77,8 @@ export default function App() {
   useEffect(() => { if (activePane) setSelectedPane(activePane.address) }, [activePane?.address])
   useEffect(() => { localStorage.setItem('hcw.sidebar', sidebar ? '1' : '0') }, [sidebar])
   useEffect(() => { localStorage.setItem('hcw.zoom', String(uiZoom)) }, [uiZoom])
+  useEffect(() => { localStorage.setItem('hcw.tabOrders', JSON.stringify(tabOrders)) }, [tabOrders])
+  useEffect(() => { localStorage.setItem('hcw.paneDirections', JSON.stringify(paneDirections)) }, [paneDirections])
 
   const api = async (path, body) => {
     const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method: 'POST' })
@@ -82,13 +98,13 @@ export default function App() {
     }
   }, [spaces])
 
-  const createTerminal = useCallback(async ({ line = '', name = '', space = currentSpace, tab = currentTab, newTab = true, tabName = '' }) => {
-    const d = await api('/api/run', { line, name: name || undefined, cwd: space?.terminals[0]?.cwd || tab?.terminals[0]?.cwd })
+  const createTerminal = useCallback(async ({ line = '', argv, name = '', space = currentSpace, tab = currentTab, newTab = true, tabName = '' }) => {
+    const d = await api('/api/run', { line, argv, name: name || undefined, cwd: space?.terminals[0]?.cwd || tab?.terminals[0]?.cwd })
     const addr = d.address || d.terminal?.address
     if (addr && space) {
       const targetTab = newTab ? newId('tb') : tab?.key
       const targetName = newTab ? (tabName || String(space.tabs.length + 1)) : tab.name
-      await setLabels(addr, { where: `${space.name} / ${targetName}`, 'herdr.space': space.key, 'herdr.tab': targetTab })
+      await setLabels(addr, { where: `${space.name} / ${targetName}`, 'herdr.space': space.key, 'herdr.tab': targetTab, 'herdr.seen': '0' })
       setSelectedSpace(space.key); setSelectedTab(targetTab); setSelectedPane(addr); setZoomedPane(null)
     }
     await refresh()
@@ -102,7 +118,7 @@ export default function App() {
     const addr = d.address || d.terminal?.address
     if (addr) {
       const sk = newId('spc'), tk = newId('tb')
-      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': tk })
+      await setLabels(addr, { where: `${name} / 1`, 'herdr.space': sk, 'herdr.tab': tk, 'herdr.seen': '0' })
       setSelectedSpace(sk); setSelectedTab(tk); setSelectedPane(addr)
     }
     refresh()
@@ -130,6 +146,33 @@ export default function App() {
   const closeTab = async (space, tab) => {
     if (!tab || !confirm(`Close tab “${tab.name}” and kill its terminals?`)) return
     await Promise.all(tab.terminals.map(t => kill(t.address)))
+  }
+  const reorderTab = (space, fromKey, toKey) => {
+    if (!space || fromKey === toKey) return
+    const keys = space.tabs.map(t => t.key)
+    const from = keys.indexOf(fromKey), to = keys.indexOf(toKey)
+    if (from < 0 || to < 0) return
+    keys.splice(to, 0, ...keys.splice(from, 1))
+    setTabOrders(all => ({ ...all, [space.key]: keys }))
+  }
+  const moveTabBy = (space, tab, d) => {
+    if (!space || !tab) return
+    const keys = space.tabs.map(t => t.key)
+    const i = keys.indexOf(tab.key)
+    const j = (i + d + keys.length) % keys.length
+    reorderTab(space, keys[i], keys[j])
+  }
+  const moveTabToSpace = async (tab, target) => {
+    if (!tab || !target || target.tabs.some(t => t.key === tab.key)) return
+    await Promise.all(tab.terminals.map(t => setLabels(t.address, {
+      where: `${target.name} / ${tab.name}`, 'herdr.space': target.key, 'herdr.tab': tab.key,
+    })))
+    setSelectedSpace(target.key); setSelectedTab(tab.key)
+    refresh()
+  }
+  const findTab = (key) => {
+    for (const sp of spaces) { const tb = sp.tabs.find(t => t.key === key); if (tb) return { space: sp, tab: tb } }
+    return null
   }
   const cycleTab = (d) => {
     if (!currentSpace?.tabs.length) return
@@ -167,7 +210,11 @@ export default function App() {
       case 'space.prev': cycleSpace(-1); break
       case 'agent.next': cycleAgent(1); break
       case 'agent.prev': cycleAgent(-1); break
-      case 'pane.split:right': case 'pane.split:down': createTerminal({ newTab: false }); break
+      case 'pane.split:right': case 'pane.split:down': {
+        if (currentTab) setPaneDirections(all => ({ ...all, [currentTab.key]: name.endsWith('down') ? 'vertical' : 'horizontal' }))
+        createTerminal({ newTab: false })
+        break
+      }
       case 'pane.close': activePane && kill(activePane.address); break
       case 'pane.zoom': setZoomedPane(z => z ? null : activePane?.address); break
       case 'pane.go:left': case 'pane.go:up': case 'pane.go:right': case 'pane.go:down': {
@@ -191,7 +238,7 @@ export default function App() {
     }
   }, [createTerminal, currentSpace, currentTab, activePane, panes, spaces, selectTerminal, newSpace, refresh])
 
-  actions.current = { run, modal: Boolean(palette || showNew || showHelp || menu) }
+  actions.current = { run, modal: Boolean(palette || showNew || newMenuAnchor || showHelp || menu) }
   useEffect(() => {
     const onKey = (e) => {
       const action = shortcutFor(e)
@@ -211,6 +258,42 @@ export default function App() {
 
   const shownPanes = zoomedPane && panes.some(t => t.address === zoomedPane) ? panes.filter(t => t.address === zoomedPane) : panes
 
+  useEffect(() => {
+    const change = () => {
+      const active = !document.hidden && document.hasFocus()
+      setLooking(active)
+      if (!active) looked.current.clear()
+    }
+    window.addEventListener('focus', change); window.addEventListener('blur', change)
+    document.addEventListener('visibilitychange', change)
+    return () => { window.removeEventListener('focus', change); window.removeEventListener('blur', change); document.removeEventListener('visibilitychange', change) }
+  }, [])
+
+  // Shared read receipts (docs/labels.md in herdr-app): only terminals actually
+  // visible in a focused window, once per turn, and only ever raising the turn.
+  useEffect(() => {
+    if (!looking) return
+    const visible = new Set(shownPanes.map(t => t.address))
+    for (const addr of looked.current.keys()) if (!visible.has(addr)) looked.current.delete(addr)
+    for (const t of shownPanes) {
+      if (t.state !== 'live' || !agentApp(t)) continue
+      const turn = Number(t.turn || 0)
+      const seen = t.labels?.['herdr.seen'] === undefined ? null : Number(t.labels['herdr.seen'])
+      if (looked.current.get(t.address) === turn || (seen !== null && seen >= turn)) continue
+      looked.current.set(t.address, turn)
+      setLabels(t.address, { 'herdr.seen': String(turn) }).catch(() => looked.current.delete(t.address))
+    }
+  }, [shownPanes, looking])
+
+  const paneView = (t) => (
+    <div onMouseDownCapture={() => setSelectedPane(t.address)} style={{
+      width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)',
+      outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
+    }}>
+      <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address} />
+    </div>
+  )
+
   return (
     <div style={{ display: 'flex', height: '100%', zoom: uiZoom }}>
       {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
@@ -220,29 +303,40 @@ export default function App() {
         onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
           { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
           { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
-        ] }) }} onNewSpace={newSpace} />}
+        ] }) }} onNewSpace={newSpace}
+        onDropTab={(e, sp) => { const key = e.dataTransfer.getData('application/x-herdr-tab'); const found = findTab(key); if (found && found.space.key !== sp.key) moveTabToSpace(found.tab, sp) }} />}
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
-        <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab} onNew={() => setShowNew(true)}
+        <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab}
+          onNew={e => { const r = e.currentTarget.getBoundingClientRect(); setNewMenuAnchor({ x: r.left, y: r.bottom + 6 }) }}
+          onReorderTab={(from, to) => reorderTab(currentSpace, from, to)}
           onCloseTab={tb => closeTab(currentSpace, tb)}
           onTabMenu={(e, tb) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
             { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
-            { label: 'New tab', onClick: () => createTerminal({ space: currentSpace, newTab: true }) }, '-',
+            { label: 'New tab', onClick: () => createTerminal({ space: currentSpace, newTab: true }) },
+            { label: 'Move left', onClick: () => moveTabBy(currentSpace, tb, -1) },
+            { label: 'Move right', onClick: () => moveTabBy(currentSpace, tb, 1) },
+            ...spaces.filter(sp => sp.key !== currentSpace?.key).map(sp => ({ label: `Move to ${sp.name}`, onClick: () => moveTabToSpace(tb, sp) })), '-',
             { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
           ] }) }} />
-        <main style={{ flex: 1, display: 'grid', minWidth: 0, minHeight: 0, gap: 1, background: 'var(--line)',
-          gridTemplateColumns: shownPanes.length > 1 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
-          gridAutoRows: 'minmax(0, 1fr)' }}>
-          {shownPanes.length ? shownPanes.map(t => (
-            <div key={t.address} onMouseDownCapture={() => setSelectedPane(t.address)} style={{
-              minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)',
-              outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
-            }}>
-              <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address} />
-            </div>
-          )) : <EmptyState onNew={() => setShowNew(true)} connected={connected} />}
+        <main style={{ flex: 1, display: 'flex', minWidth: 0, minHeight: 0, background: 'var(--line)' }}>
+          {!shownPanes.length ? <EmptyState onNew={() => setShowNew(true)} connected={connected} />
+            : shownPanes.length === 1 ? paneView(shownPanes[0]) : (
+              <PanelGroup direction={paneDirections[currentTab?.key] || 'horizontal'} autoSaveId={`hcw-panes-${currentTab?.key}`} style={{ flex: 1 }}>
+                {shownPanes.map((t, i) => <React.Fragment key={t.address}>
+                  <Panel minSize={12}>{paneView(t)}</Panel>
+                  {i < shownPanes.length - 1 && <PanelResizeHandle style={{
+                    width: paneDirections[currentTab?.key] === 'vertical' ? '100%' : 4,
+                    height: paneDirections[currentTab?.key] === 'vertical' ? 4 : '100%',
+                    background: 'var(--line)', cursor: paneDirections[currentTab?.key] === 'vertical' ? 'row-resize' : 'col-resize',
+                  }} />}
+                </React.Fragment>)}
+              </PanelGroup>
+            )}
         </main>
       </div>
       {showNew && <NewTerminalModal onLaunch={(line, name) => { setShowNew(false); createTerminal({ line, name, newTab: true }) }} onClose={() => setShowNew(false)} />}
+      {newMenuAnchor && <NewMenu anchor={newMenuAnchor} onClose={() => setNewMenuAnchor(null)} onNewSpace={() => { setNewMenuAnchor(null); newSpace() }}
+        onLaunch={(argv, name) => { setNewMenuAnchor(null); createTerminal({ argv, name, newTab: true }) }} />}
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       {palette && <CommandPalette key={palette} mode={palette} places={places} onClose={() => setPalette(null)}
         onRun={entry => palette === 'places' ? entry.action?.() : run(entry.name)} />}
@@ -259,9 +353,9 @@ function shortcutFor(e) {
   const inTerminal = e.target?.closest?.('.xterm')
   const map = {
     'cmd-shift-p': 'app.palette', 'cmd-p': 'app.picker',
-    'cmd-t': 'tab.new', 'ctrl-t': 'tab.new', 'cmd-w': 'tab.close', 'f2': 'tab.rename',
+    'cmd-t': 'tab.new', 'ctrl-t': 'tab.new', 'cmd-w': 'tab.close', 'ctrl-shift-w': 'tab.close', 'f2': 'tab.rename',
     'ctrl-tab': 'tab.next', 'ctrl-shift-tab': 'tab.prev', 'cmd-shift-]': 'tab.next', 'cmd-shift-[': 'tab.prev',
-    'cmd-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
+    'cmd-n': 'space.new', 'ctrl-shift-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
     'cmd-]': 'agent.next', 'cmd-[': 'agent.prev',
     'cmd-d': 'pane.split:right', 'cmd-shift-d': 'pane.split:down', 'cmd-shift-w': 'pane.close', 'cmd-shift-enter': 'pane.zoom',
     'cmd-alt-arrowleft': 'pane.go:left', 'cmd-alt-arrowright': 'pane.go:right', 'cmd-alt-arrowup': 'pane.go:up', 'cmd-alt-arrowdown': 'pane.go:down',
@@ -273,14 +367,19 @@ function shortcutFor(e) {
   return map[combo] || null
 }
 
-function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab }) {
+function TabStrip({ space, currentTab, onSelectTab, onNew, onTabMenu, onCloseTab, onReorderTab }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 46, padding: '0 10px', background: 'var(--chrome)', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
       {space?.tabs.map(tb => {
         const active = currentTab?.key === tb.key
         const t = tb.terminals[0]
         const st = agentState(t || {})
-        return <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={e => onTabMenu(e, tb)} style={{
+        return <button key={tb.key} onClick={() => onSelectTab(tb.key)} onContextMenu={e => onTabMenu(e, tb)}
+          draggable
+          onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-herdr-tab', tb.key) }}
+          onDragOver={e => { if (e.dataTransfer.types.includes('application/x-herdr-tab')) e.preventDefault() }}
+          onDrop={e => { e.preventDefault(); onReorderTab(e.dataTransfer.getData('application/x-herdr-tab'), tb.key) }}
+          style={{
           height: 29, display: 'flex', alignItems: 'center', gap: 7, padding: '0 10px', borderRadius: 7,
           border: `1px solid ${active ? 'var(--line)' : 'transparent'}`, background: active ? 'var(--raised)' : 'transparent',
           color: active ? 'var(--fg)' : 'var(--mute)', fontSize: 12.8, whiteSpace: 'nowrap',
@@ -323,7 +422,7 @@ function NewTerminalModal({ onLaunch, onClose }) {
 function HelpModal({ onClose }) {
   const groups = [
     ['General', [['⌘⇧P', 'Command palette'], ['⌘P', 'Go to space or tab'], ['⌘B', 'Toggle sidebar'], ['⌘/', 'This help']]],
-    ['Tabs & spaces', [['⌃T / ⌘W', 'New / close tab (⌃T avoids the browser’s new-tab shortcut)'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
+    ['Tabs & spaces', [['⌃T / ⌃⇧W', 'New / close tab (browser-safe alternatives to ⌘T / ⌘W)'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
     ['Panes & agents', [['⌘D / ⌘⇧D', 'Split right / down'], ['⌘⇧W', 'Close pane'], ['⌘⇧↩', 'Zoom pane'], ['⌘⌥ arrows', 'Focus pane'], ['⌘] / ⌘[', 'Next / previous agent']]],
   ]
   return <div style={overlay} onClick={onClose}><div style={{ ...modal, width: 500 }} onClick={e => e.stopPropagation()}>

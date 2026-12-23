@@ -2,13 +2,24 @@ import React, { useState } from 'react'
 import { agentState, agentApp, displayTitle } from './spaces.js'
 import { ProgramIcon, StatusMark } from './Icons.jsx'
 
-export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSpace, onSelectTerminal, onPalette, onKill, connected, onSpaceMenu, onNewSpace }) {
+export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSpace, onSelectTerminal, onPalette, onKill, connected, onSpaceMenu, onNewSpace, onDropTab }) {
+  const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('hcw.sidebarWidth')) || 268))
+  const startResize = (e) => {
+    e.preventDefault()
+    const startX = e.clientX, startWidth = width
+    const move = ev => {
+      const w = clampWidth(startWidth + ev.clientX - startX)
+      setWidth(w); localStorage.setItem('hcw.sidebarWidth', String(w))
+    }
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)
+  }
   const all = spaces.flatMap(sp => sp.terminals)
   const agents = all.filter(t => t.state === 'live' && agentApp(t))
   const needs = agents.filter(t => agentState(t) === 'blocked').length
 
   return (
-    <aside style={{ width: 268, minWidth: 268, background: 'var(--chrome)', borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column' }}>
+    <aside style={{ width, minWidth: width, background: 'var(--chrome)', borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <div style={{ padding: '8px 8px 4px' }}>
         <button onClick={onPalette} style={{
           width: '100%', height: 28, display: 'flex', alignItems: 'center', gap: 8, padding: '0 9px',
@@ -25,7 +36,10 @@ export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSp
       <div style={{ padding: '0 8px', overflowY: 'auto', maxHeight: '42%' }}>
         {spaces.map(sp => {
           const active = currentSpace?.key === sp.key
-          return <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={e => onSpaceMenu(e, sp)} style={{
+          return <button key={sp.key} onClick={() => onSelectSpace(sp.key)} onContextMenu={e => onSpaceMenu(e, sp)}
+            onDragOver={e => { if (e.dataTransfer.types.includes('application/x-herdr-tab')) e.preventDefault() }}
+            onDrop={e => { e.preventDefault(); onDropTab(e, sp) }}
+            style={{
             width: '100%', height: 30, display: 'flex', alignItems: 'center', gap: 9, padding: '0 8px',
             borderRadius: 7, border: 'none', marginBottom: 2, textAlign: 'left', cursor: 'pointer',
             background: active ? 'var(--selected)' : 'transparent', color: active ? 'var(--fg)' : 'var(--mute)',
@@ -54,6 +68,8 @@ export default function Sidebar({ spaces, currentSpace, selectedPane, onSelectSp
         </div>
         <span title={connected ? 'Connected' : 'Disconnected'} style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? 'var(--done)' : 'var(--danger)', marginRight: 8 }} />
       </footer>
+      <div onPointerDown={startResize} onDoubleClick={() => { setWidth(268); localStorage.setItem('hcw.sidebarWidth', '268') }} title="Drag to resize; double-click to reset"
+        style={{ position: 'absolute', right: -3, top: 0, bottom: 0, width: 7, cursor: 'col-resize', zIndex: 10 }} />
     </aside>
   )
 }
@@ -96,3 +112,4 @@ function MonitorIcon() {
   return <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}><rect x={3} y={4} width={18} height={12} rx={2} /><path d="M8 20h8M12 16v4" /></svg>
 }
 const smallButton = { width: 26, height: 26, borderRadius: 7, background: 'none', border: 'none', color: 'var(--dim)', fontSize: 16 }
+const clampWidth = w => Math.max(190, Math.min(480, w))

@@ -204,6 +204,11 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	w.Write(res)
 }
 
+func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"agents": knownAgents()})
+}
+
 func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Argv []string       `json:"argv"`
@@ -484,6 +489,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/terminals", srv.handleList)
+	mux.HandleFunc("/api/agents", srv.handleAgents)
 	mux.HandleFunc("/api/run", srv.handleRun)
 	mux.HandleFunc("/api/kill", srv.handleKill)
 	mux.HandleFunc("/api/rm", srv.handleRemove)

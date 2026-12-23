@@ -8,9 +8,12 @@ herdr-core runs your programs in terminals that never die — close the window, 
 
 - **Live terminal list** with agent status (working / blocked / done / idle), updated in real time over `events.subscribe`.
 - **Full terminal view** (xterm.js) — attach, type, scroll, click links. Rendering and input are byte-faithful: this is the real terminal, not a text dump.
-- **Spaces, tabs, and split panes**, reconstructed from the same `herdr.space` / `herdr.tab` / `where` labels used by the desktop app. Right-click spaces and tabs to manage them.
+- **Spaces, tabs, and split panes**, reconstructed from the same `herdr.space` / `herdr.tab` / `where` labels used by the desktop app. Right-click spaces and tabs to manage them; drag tabs to reorder or drop them on another space.
+- **Official new-tab dropdown** with terminal, installed agents (including number shortcuts), and new space. Agent detection uses the desktop app's `programs.json` and the user's login shell.
+- **Shared read notifications**: viewing an agent writes `herdr.seen=<turn>`, clearing its done state on desktop, mobile, and web.
 - **Command palette and place picker** with the desktop app's commands, groups, fuzzy ranking, recents, and macOS shortcuts. `⌘⇧P` opens commands; `⌘P` jumps between spaces/tabs.
-- **Desktop shortcuts** for tabs (`⌘T`, `⌘W`, `⌘1…9`), spaces (`⌘N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline.
+- **Desktop shortcuts** for tabs (`⌃T`, `⌃⇧W`, `⌘1…9`), spaces (`⌃⇧N`, `⌃1…9`), panes (`⌘D`, `⌘⇧D`, `⌘⇧W`, `⌘⇧↩`), agents, sidebar, search, and zoom. Shift+Enter inserts a newline. The browser-safe Ctrl shortcuts avoid reserved ⌘T/⌘W/⌘N browser actions.
+- **Resizable sidebar and split dividers**, with widths and per-tab pane layouts persisted locally.
 - **Launch** programs (`hc run`) from a quick modal with presets.
 - **Kill / remove** terminals from the sidebar.
 - **Bundled Geist UI and JetBrains Mono + Nerd Symbols terminal fonts**, so the UI is consistent on machines without the fonts installed.

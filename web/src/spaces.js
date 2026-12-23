@@ -59,9 +59,13 @@ function tabOrder(tab) {
 export function agentState(t) {
   if (t.state !== 'live') return 'finished'
   const s = t.status
-  if (s && typeof s === 'object' && s.state) return s.state // {app, state}
-  if (typeof s === 'string') return s
-  return 'idle'
+  const raw = s && typeof s === 'object' ? s.state : (typeof s === 'string' ? s : null)
+  if (raw === 'blocked' || raw === 'error') return 'blocked'
+  if (raw === 'working') return 'working'
+  const turn = Number(t.turn || 0)
+  const seen = t.labels?.['herdr.seen']
+  if (raw === 'done' && seen !== undefined && Number(seen) >= turn) return 'idle'
+  return raw || 'idle'
 }
 
 export function agentApp(t) {
