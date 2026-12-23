@@ -1,7 +1,7 @@
 // Command names, titles, groups, shortcuts and fuzzy ranking are ported from
 // herdr-app's shipped defaults/frame/palette/main.js (Apache-2.0).
 export const COMMANDS = [
-  ['tab.new', 'Tab', 'New tab', 'tab agent new task', '⌘T'],
+  ['tab.new', 'Tab', 'New tab', 'tab agent new task', '⌃T'],
   ['app.picker', 'Tab', 'Go to space or tab…', 'switch jump find', '⌘P'],
   ['tab.rename', 'Tab', 'Rename tab', 'tab', 'F2'],
   ['tab.close', 'Tab', 'Close tab', 'tab kill', '⌘W'],

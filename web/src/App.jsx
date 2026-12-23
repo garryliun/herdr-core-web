@@ -212,23 +212,23 @@ export default function App() {
   const shownPanes = zoomedPane && panes.some(t => t.address === zoomedPane) ? panes.filter(t => t.address === zoomedPane) : panes
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', zoom: uiZoom }}>
-      <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab} onNew={() => setShowNew(true)}
-        onCloseTab={tb => closeTab(currentSpace, tb)}
-        onTabMenu={(e, tb) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
-          { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
-          { label: 'New tab', onClick: () => createTerminal({ space: currentSpace, newTab: true }) }, '-',
-          { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
-        ] }) }} />
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
-          onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null) }}
-          onSelectTerminal={selectTerminal} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
-          onPalette={() => setPalette('commands')}
-          onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
-            { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
-            { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
-          ] }) }} onNewSpace={newSpace} />}
+    <div style={{ display: 'flex', height: '100%', zoom: uiZoom }}>
+      {sidebar && <Sidebar spaces={spaces} currentSpace={currentSpace} selectedPane={activePane?.address}
+        onSelectSpace={key => { setSelectedSpace(key); setSelectedTab(null); setZoomedPane(null) }}
+        onSelectTerminal={selectTerminal} onNew={() => setShowNew(true)} onKill={kill} connected={connected}
+        onPalette={() => setPalette('commands')}
+        onSpaceMenu={(e, sp) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: 'New space', onClick: newSpace }, { label: 'New tab', onClick: () => createTerminal({ space: sp, newTab: true }) }, '-',
+          { label: 'Rename space', onClick: () => renameSpace(sp) }, { label: 'Close space', danger: true, onClick: () => closeSpace(sp) },
+        ] }) }} onNewSpace={newSpace} />}
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
+        <TabStrip space={currentSpace} currentTab={currentTab} onSelectTab={setSelectedTab} onNew={() => setShowNew(true)}
+          onCloseTab={tb => closeTab(currentSpace, tb)}
+          onTabMenu={(e, tb) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: 'Rename tab', onClick: () => renameTab(currentSpace, tb) },
+            { label: 'New tab', onClick: () => createTerminal({ space: currentSpace, newTab: true }) }, '-',
+            { label: 'Close tab', danger: true, onClick: () => closeTab(currentSpace, tb) },
+          ] }) }} />
         <main style={{ flex: 1, display: 'grid', minWidth: 0, minHeight: 0, gap: 1, background: 'var(--line)',
           gridTemplateColumns: shownPanes.length > 1 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
           gridAutoRows: 'minmax(0, 1fr)' }}>
@@ -259,7 +259,7 @@ function shortcutFor(e) {
   const inTerminal = e.target?.closest?.('.xterm')
   const map = {
     'cmd-shift-p': 'app.palette', 'cmd-p': 'app.picker',
-    'cmd-t': 'tab.new', 'cmd-w': 'tab.close', 'f2': 'tab.rename',
+    'cmd-t': 'tab.new', 'ctrl-t': 'tab.new', 'cmd-w': 'tab.close', 'f2': 'tab.rename',
     'ctrl-tab': 'tab.next', 'ctrl-shift-tab': 'tab.prev', 'cmd-shift-]': 'tab.next', 'cmd-shift-[': 'tab.prev',
     'cmd-n': 'space.new', 'shift-f2': 'space.rename', 'cmd-alt-]': 'space.next', 'cmd-alt-[': 'space.prev',
     'cmd-]': 'agent.next', 'cmd-[': 'agent.prev',
@@ -323,7 +323,7 @@ function NewTerminalModal({ onLaunch, onClose }) {
 function HelpModal({ onClose }) {
   const groups = [
     ['General', [['⌘⇧P', 'Command palette'], ['⌘P', 'Go to space or tab'], ['⌘B', 'Toggle sidebar'], ['⌘/', 'This help']]],
-    ['Tabs & spaces', [['⌘T / ⌘W', 'New / close tab'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
+    ['Tabs & spaces', [['⌃T / ⌘W', 'New / close tab (⌃T avoids the browser’s new-tab shortcut)'], ['⌘⇧] / ⌘⇧[', 'Next / previous tab'], ['⌘N', 'New space'], ['⌘1…9', 'Select tab'], ['⌃1…9', 'Select space'], ['F2 / ⇧F2', 'Rename tab / space']]],
     ['Panes & agents', [['⌘D / ⌘⇧D', 'Split right / down'], ['⌘⇧W', 'Close pane'], ['⌘⇧↩', 'Zoom pane'], ['⌘⌥ arrows', 'Focus pane'], ['⌘] / ⌘[', 'Next / previous agent']]],
   ]
   return <div style={overlay} onClick={onClose}><div style={{ ...modal, width: 500 }} onClick={e => e.stopPropagation()}>
