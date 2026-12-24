@@ -372,7 +372,7 @@ export default function App() {
       width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', background: 'var(--bg)', overflow: 'hidden',
       outline: shownPanes.length > 1 && t.address === activePane?.address ? '1px solid var(--accent)' : 'none', outlineOffset: -1,
     }}>
-      <TerminalView terminal={t} tabName={currentTab?.name} focused={t.address === activePane?.address}
+      <TerminalView terminal={t} tabName={currentTab?.title || currentTab?.name} focused={t.address === activePane?.address}
         mobile={mobile} paneIndex={panes.findIndex(p => p.address === t.address) + 1} paneCount={panes.length}
         onCyclePane={() => run('pane.go:right')} />
     </div>

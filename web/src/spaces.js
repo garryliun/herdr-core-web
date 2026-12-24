@@ -19,8 +19,9 @@ export function buildSpaces(terminals) {
     }
     const sp = spaces.get(spaceKey)
     sp.terminals.push(t)
+    const customTab = whereTab && !isAutomaticTabName(whereTab, t) ? whereTab : null
     if (!sp.tabs.has(tabKey)) {
-      sp.tabs.set(tabKey, { key: tabKey, name: tabName, title: t.name || t.title || tabName, terminals: [] })
+      sp.tabs.set(tabKey, { key: tabKey, name: tabName, title: customTab || t.name || t.title || tabName, terminals: [] })
     }
     sp.tabs.get(tabKey).terminals.push(t)
   }
@@ -37,6 +38,13 @@ function splitWhere(where) {
   const i = where.indexOf(' / ')
   if (i === -1) return [where.trim(), null]
   return [where.slice(0, i).trim(), where.slice(i + 3).trim()]
+}
+
+function isAutomaticTabName(name, t) {
+  if (/^\d+$/.test(name)) return true
+  const app = agentApp(t)
+  const program = t.argv?.[0]?.split('/').pop()
+  return Boolean((app && name.toLowerCase() === app.toLowerCase()) || (program && name === program))
 }
 
 function spaceFromCwd(cwd) {

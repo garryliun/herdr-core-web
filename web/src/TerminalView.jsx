@@ -202,7 +202,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, position: 'relative', overflow: 'hidden' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderBottom: '1px solid var(--line)', background: 'var(--chrome)', height: 34, minHeight: 34 }}>
         <ProgramIcon app={t.status?.app || t.agent} color="var(--mute)" />
-        <span style={{ fontWeight: 500, fontSize: 12.5 }}>{t.title || tabName || t.name || t.address}</span>
+        <span style={{ fontWeight: 500, fontSize: 12.5 }}>{tabName || t.title || t.name || t.address}</span>
         {!mobile && <span style={{ fontSize: 11.5, color: 'var(--dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="mono">{t.cwd}</span>}
         {mobile && paneCount > 1 && <button onClick={onCyclePane} title="Next pane" style={{ background: 'var(--raised)', border: 'none', color: 'var(--mute)', borderRadius: 6, padding: '3px 7px', fontSize: 11 }}>{paneIndex}/{paneCount}</button>}
         {uploadStatus && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--mute)' }}>{uploadStatus}</span>}
