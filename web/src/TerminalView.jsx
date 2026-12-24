@@ -85,6 +85,11 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
 
     let closed = false
     let ws
+    let retryTimer
+    let heartbeatTimer
+    let programEnded = false
+    let reconnectDelay = 1000
+    let lastMsgAt = Date.now()
     let altActive = false
     let altTail = ''
     let swipeAccum = 0
@@ -106,20 +111,31 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
     })
 
     const connect = () => {
-      if (closed) return
+      if (closed || programEnded) return
+      if (ws && ws.readyState === 0) return // a connection is already in flight
+      clearTimeout(retryTimer)
+      if (ws && ws.readyState === 1) { try { ws.close() } catch {} }
       setStatus('connecting')
       const dims = fit.proposeDimensions() || { cols: 100, rows: 30 }
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${dims.rows}&cols=${dims.cols}`)
-      ws.binaryType = 'arraybuffer'
-      wsRef.current = ws
-      ws.onopen = () => setStatus('live')
-      ws.onmessage = (ev) => {
+      const sock = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${dims.rows}&cols=${dims.cols}`)
+      ws = sock
+      wsRef.current = sock
+      sock.binaryType = 'arraybuffer'
+      sock.onopen = () => {
+        if (closed || ws !== sock) return
+        reconnectDelay = 1000
+        lastMsgAt = Date.now()
+        setStatus('live')
+      }
+      sock.onmessage = (ev) => {
+        if (closed || ws !== sock) return
+        lastMsgAt = Date.now()
         if (typeof ev.data === 'string') {
           try {
             const msg = JSON.parse(ev.data)
-            if (msg.type === 'closed') { setStatus('closed'); term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n') }
-            if (msg.type === 'error') { setStatus('error'); term.write(`\r\n\x1b[31m[error: ${msg.message?.message || 'attach failed'}]\x1b[0m\r\n`) }
+            if (msg.type === 'closed') { programEnded = true; setStatus('closed'); term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n') }
+            if (msg.type === 'error') { programEnded = true; setStatus('error'); term.write(`\r\n\x1b[31m[error: ${msg.message?.message || 'attach failed'}]\x1b[0m\r\n`) }
           } catch {}
         } else {
           const bytes = new Uint8Array(ev.data)
@@ -131,12 +147,58 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
           term.write(bytes)
         }
       }
-      ws.onclose = () => { if (!closed) setStatus('closed') }
-      ws.onerror = () => { if (!closed) setStatus('error') }
+      sock.onclose = () => {
+        if (closed || ws !== sock) return
+        if (programEnded) { setStatus('closed'); return }
+        scheduleReconnect()
+      }
+      sock.onerror = () => {
+        if (closed || ws !== sock) return
+        try { sock.close() } catch {}
+      }
     }
-    requestAnimationFrame(() => { fit.fit(); connect() })
 
-    const dataSub = term.onData(send)
+    const scheduleReconnect = () => {
+      if (closed || programEnded) return
+      setStatus('reconnecting')
+      clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => {
+        if (closed || programEnded) return
+        connect()
+      }, reconnectDelay)
+      reconnectDelay = Math.min(reconnectDelay * 2, 10000)
+    }
+
+    // A backgrounded tab can leave a WebSocket looking OPEN while its peer is
+    // gone. When the user returns, verify the stream is alive; if idle for a
+    // while or not OPEN, re-attach (which repaints the full screen).
+    const checkAlive = (force = false) => {
+      if (closed || programEnded) return
+      if (ws?.readyState === 0) return // already connecting
+      if (ws?.readyState !== 1) { scheduleReconnect(); return }
+      if (force || Date.now() - lastMsgAt > 40000) {
+        altActive = false; altTail = ''
+        if (ws && ws.readyState === 1) { try { ws.close() } catch {} }
+        connect()
+      }
+    }
+    heartbeatTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') checkAlive()
+    }, 15000)
+    const onVis = () => { if (document.visibilityState === 'visible') checkAlive() }
+    const onShow = () => checkAlive(true)
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('pageshow', onShow)
+    window.addEventListener('online', onShow)
+    requestAnimationFrame(() => { if (!closed) { fit.fit(); connect() } })
+
+    // Keyboard input -> ws. If the socket is gone, schedule a reconnect rather
+    // than opening sockets synchronously from terminal query replies.
+    const dataSub = term.onData((data) => {
+      if (programEnded) return
+      if (ws?.readyState === 1) ws.send(new TextEncoder().encode(data))
+      else if (ws?.readyState >= 2) scheduleReconnect()
+    })
     const ro = new ResizeObserver(() => {
       try {
         fit.fit()
@@ -191,6 +253,10 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
       closed = true
       dataSub.dispose(); focusSub?.dispose?.(); blurSub?.dispose?.(); ro.disconnect()
       window.removeEventListener('hcw-terminal', onCommand)
+      clearTimeout(retryTimer); clearInterval(heartbeatTimer)
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pageshow', onShow)
+      window.removeEventListener('online', onShow)
       el.removeEventListener('touchstart', touchStart, true)
       el.removeEventListener('touchmove', touchMove, true)
       if (ws) { try { ws.send(JSON.stringify({ type: 'detach' })); ws.close() } catch {} }

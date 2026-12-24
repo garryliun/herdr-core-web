@@ -34,6 +34,7 @@ install: build
 	@echo '  <key>KeepAlive</key><true/>' >> $(PLIST)
 	@echo '</dict></plist>' >> $(PLIST)
 	-launchctl bootout gui/$(UID_)/$(LABEL) 2>/dev/null
+	@sleep 1
 	launchctl bootstrap gui/$(UID_) $(PLIST)
 	@echo "Installed and running at http://127.0.0.1:8790"
 

@@ -56,7 +56,7 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const r = await fetch('/api/terminals')
+      const r = await fetch('/api/terminals', { signal: AbortSignal.timeout(8000) })
       const d = await r.json()
       setTerminals(d.terminals || [])
       setConnected(true)
@@ -65,16 +65,36 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh])
   useEffect(() => {
-    let ws, retry, closed = false
+    let ws, retry, closed = false, lastMsg = Date.now()
     const connect = () => {
+      clearTimeout(retry)
+      if (ws && ws.readyState <= 1) { try { ws.close() } catch {} }
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}/ws/events`)
-      ws.onmessage = () => refresh()
-      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 2000) }
-      ws.onerror = () => ws.close()
+      const sock = new WebSocket(`${proto}://${location.host}/ws/events`)
+      ws = sock
+      // herdr-core emits heartbeats every 15s on events.subscribe
+      sock.onmessage = () => { lastMsg = Date.now(); refresh() }
+      sock.onclose = () => { if (!closed && ws === sock) retry = setTimeout(connect, 2000) }
+      sock.onerror = () => { try { sock.close() } catch {} }
     }
     connect()
-    return () => { closed = true; clearTimeout(retry); ws?.close() }
+    const check = () => {
+      if (closed || document.visibilityState !== 'visible') return
+      if (ws.readyState !== 1 || Date.now() - lastMsg > 45000) connect()
+      refresh()
+    }
+    const timer = setInterval(check, 20000)
+    const onVis = () => { if (document.visibilityState === 'visible') check() }
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('pageshow', check)
+    window.addEventListener('online', check)
+    return () => {
+      closed = true; clearTimeout(retry); clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pageshow', check)
+      window.removeEventListener('online', check)
+      ws?.close()
+    }
   }, [refresh])
 
   useEffect(() => { if (currentSpace) { setSelectedSpace(currentSpace.key); localStorage.setItem('hcw.space', currentSpace.key) } }, [currentSpace?.key])

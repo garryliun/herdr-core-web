@@ -351,13 +351,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	// keepalive read
+	stopPing := startWSPing(conn)
+	defer stopPing()
+	// keepalive read: browser disconnect closes core to unblock the reader
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
 			break
 		}
+		conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 	}
-	<-done
 }
 
 // handleAttach: bridge a browser WS to a framed attach stream
@@ -446,12 +448,16 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	stopPing := startWSPing(ws)
+	defer stopPing()
+
 	// ws -> core
 	for {
 		mt, data, err := ws.ReadMessage()
 		if err != nil {
 			break
 		}
+		ws.SetReadDeadline(time.Now().Add(60 * time.Second))
 		if mt == websocket.BinaryMessage {
 			fc.writeFrame(streamCh, frameData, data)
 			continue
@@ -482,6 +488,32 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	<-done
+}
+
+// startWSPing sends periodic WebSocket pings and expires half-open peers.
+// WriteControl is safe concurrently with WriteMessage in gorilla/websocket.
+func startWSPing(ws *websocket.Conn) func() {
+	stop := make(chan struct{})
+	ws.SetReadDeadline(time.Now().Add(70 * time.Second))
+	ws.SetPongHandler(func(string) error {
+		ws.SetReadDeadline(time.Now().Add(70 * time.Second))
+		return nil
+	})
+	go func() {
+		t := time.NewTicker(20 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return func() { close(stop) }
 }
 
 func le32(n int) []byte {
