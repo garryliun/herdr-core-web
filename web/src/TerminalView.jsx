@@ -85,6 +85,19 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
 
     let closed = false
     let ws
+    let altPending = new Uint8Array()
+    // xterm's alternate screen has no scrollback. On phones, keep full-screen
+    // agents in the normal buffer so finger swipes can inspect prior output.
+    const filterAltScreen = (chunk) => {
+      const joined = new Uint8Array(altPending.length + chunk.length)
+      joined.set(altPending); joined.set(chunk, altPending.length)
+      let text = bytesToLatin1(joined)
+      const partial = text.match(/\x1b(?:\[(?:\?[\d;]*)?)?$/)
+      const cut = partial ? partial.index : text.length
+      altPending = joined.slice(cut)
+      text = text.slice(0, cut).replace(/\x1b\[\?(?:47|1047|1048|1049)[hl]/g, '')
+      return latin1ToBytes(text)
+    }
 
     const send = (data) => { if (ws?.readyState === 1) ws.send(new TextEncoder().encode(data)) }
     // Exact terminal mappings from herdr-app/src/terminal.rs. Return false on
@@ -106,8 +119,12 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
       if (closed) return
       setStatus('connecting')
       const dims = fit.proposeDimensions() || { cols: 100, rows: 30 }
+      // Full-screen agents otherwise allocate only the phone's visible rows,
+      // leaving nothing to scroll. Mobile viewers get a taller virtual screen.
+      const rows = mobile ? Math.max(dims.rows, 120) : dims.rows
+      if (mobile && (term.rows !== rows || term.cols !== dims.cols)) term.resize(dims.cols, rows)
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${dims.rows}&cols=${dims.cols}`)
+      ws = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${rows}&cols=${dims.cols}`)
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       ws.onopen = () => setStatus('live')
@@ -118,19 +135,27 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
             if (msg.type === 'closed') { setStatus('closed'); term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n') }
             if (msg.type === 'error') { setStatus('error'); term.write(`\r\n\x1b[31m[error: ${msg.message?.message || 'attach failed'}]\x1b[0m\r\n`) }
           } catch {}
-        } else term.write(new Uint8Array(ev.data))
+        } else {
+          const atBottom = mobile && el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+          term.write(mobile ? filterAltScreen(new Uint8Array(ev.data)) : new Uint8Array(ev.data))
+          if (atBottom) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight })
+        }
       }
       ws.onclose = () => { if (!closed) setStatus('closed') }
       ws.onerror = () => { if (!closed) setStatus('error') }
     }
-    requestAnimationFrame(() => { fit.fit(); connect() })
+    requestAnimationFrame(() => { fit.fit(); connect(); if (mobile) setTimeout(() => { el.scrollTop = el.scrollHeight }, 300) })
 
     const dataSub = term.onData(send)
     const ro = new ResizeObserver(() => {
       try {
         fit.fit()
         const d = fit.proposeDimensions()
-        if (d && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols: d.cols, rows: d.rows }))
+        if (d) {
+          const rows = mobile ? Math.max(d.rows, 120) : d.rows
+          if (mobile && (term.rows !== rows || term.cols !== d.cols)) term.resize(d.cols, rows)
+          if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols: d.cols, rows }))
+        }
       } catch {}
     })
     ro.observe(el)
@@ -144,7 +169,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
     const touchStart = e => { touchY = e.touches[0]?.clientY ?? null }
     const touchMove = e => {
       const y = e.touches[0]?.clientY
-      const viewport = el.querySelector('.xterm-viewport')
+      const viewport = mobile ? el : el.querySelector('.xterm-viewport')
       if (touchY === null || y === undefined || !viewport) return
       const delta = touchY - y
       if (Math.abs(delta) < 2) return
@@ -199,7 +224,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
           onKeyDown={e => { if (e.key === 'Escape') { setSearchOpen(false); termRef.current?.focus() } if (e.key === 'Enter') searchAddonRef.current?.findNext(e.currentTarget.value) }} />
         <button onClick={() => { setSearchOpen(false); termRef.current?.focus() }} style={{ background: 'none', border: 'none', color: 'var(--dim)' }}>×</button>
       </div>}
-      <div ref={containerRef} style={{ flex: 1, padding: 0, minHeight: 0, minWidth: 0, overflow: 'hidden' }}
+      <div ref={containerRef} className={mobile ? 'terminal-scroll mobile-terminal-scroll' : 'terminal-scroll'} style={{ flex: 1, padding: 0, minHeight: 0, minWidth: 0, overflow: mobile ? 'hidden auto' : 'hidden' }}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={e => { e.preventDefault(); setDragging(false); uploadFiles(e.dataTransfer.files) }}
@@ -228,6 +253,17 @@ const mobileKey = { height: 32, padding: '0 7px', flexShrink: 0, background: 'va
 
 function PaperclipIcon() {
   return <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}><path d="m21.4 11.6-8.9 8.9a6 6 0 0 1-8.5-8.5l9.5-9.5a4 4 0 0 1 5.7 5.7l-9.5 9.5a2 2 0 1 1-2.8-2.8l8.8-8.8" /></svg>
+}
+
+function bytesToLatin1(bytes) {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 4096) out += String.fromCharCode(...bytes.subarray(i, i + 4096))
+  return out
+}
+function latin1ToBytes(text) {
+  const out = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i)
+  return out
 }
 
 // Same path quoting as herdr-app/src/terminal/drag_paths.rs: paths are typed
