@@ -199,7 +199,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
           onKeyDown={e => { if (e.key === 'Escape') { setSearchOpen(false); termRef.current?.focus() } if (e.key === 'Enter') searchAddonRef.current?.findNext(e.currentTarget.value) }} />
         <button onClick={() => { setSearchOpen(false); termRef.current?.focus() }} style={{ background: 'none', border: 'none', color: 'var(--dim)' }}>×</button>
       </div>}
-      <div ref={containerRef} style={{ flex: 1, padding: mobile ? '6px 3px 3px 6px' : '10px 6px 4px 10px', minHeight: 0, minWidth: 0, overflow: 'hidden' }}
+      <div ref={containerRef} style={{ flex: 1, padding: 0, minHeight: 0, minWidth: 0, overflow: 'hidden' }}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={e => { e.preventDefault(); setDragging(false); uploadFiles(e.dataTransfer.files) }}
