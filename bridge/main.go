@@ -383,7 +383,7 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request) {
 	// request attach on channel 0, id 2
 	fc.rpc(0, 2, "terminal.attach", map[string]any{
 		"terminal": addr, "rows": rows, "cols": cols,
-		"history": 200, "observe": observe,
+		"history": 2000, "observe": observe,
 		"resize_notifications": true,
 	})
 

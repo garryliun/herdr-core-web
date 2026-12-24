@@ -85,19 +85,9 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
 
     let closed = false
     let ws
-    let altPending = new Uint8Array()
-    // xterm's alternate screen has no scrollback. On phones, keep full-screen
-    // agents in the normal buffer so finger swipes can inspect prior output.
-    const filterAltScreen = (chunk) => {
-      const joined = new Uint8Array(altPending.length + chunk.length)
-      joined.set(altPending); joined.set(chunk, altPending.length)
-      let text = bytesToLatin1(joined)
-      const partial = text.match(/\x1b(?:\[(?:\?[\d;]*)?)?$/)
-      const cut = partial ? partial.index : text.length
-      altPending = joined.slice(cut)
-      text = text.slice(0, cut).replace(/\x1b\[\?(?:47|1047|1048|1049)[hl]/g, '')
-      return latin1ToBytes(text)
-    }
+    let altActive = false
+    let altTail = ''
+    let swipeAccum = 0
 
     const send = (data) => { if (ws?.readyState === 1) ws.send(new TextEncoder().encode(data)) }
     // Exact terminal mappings from herdr-app/src/terminal.rs. Return false on
@@ -119,12 +109,8 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
       if (closed) return
       setStatus('connecting')
       const dims = fit.proposeDimensions() || { cols: 100, rows: 30 }
-      // Full-screen agents otherwise allocate only the phone's visible rows,
-      // leaving nothing to scroll. Mobile viewers get a taller virtual screen.
-      const rows = mobile ? Math.max(dims.rows, 120) : dims.rows
-      if (mobile && (term.rows !== rows || term.cols !== dims.cols)) term.resize(dims.cols, rows)
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${rows}&cols=${dims.cols}`)
+      ws = new WebSocket(`${proto}://${location.host}/ws/attach?terminal=${encodeURIComponent(t.address)}&rows=${dims.rows}&cols=${dims.cols}`)
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       ws.onopen = () => setStatus('live')
@@ -136,44 +122,50 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
             if (msg.type === 'error') { setStatus('error'); term.write(`\r\n\x1b[31m[error: ${msg.message?.message || 'attach failed'}]\x1b[0m\r\n`) }
           } catch {}
         } else {
-          const atBottom = mobile && el.scrollTop + el.clientHeight >= el.scrollHeight - 40
-          term.write(mobile ? filterAltScreen(new Uint8Array(ev.data)) : new Uint8Array(ev.data))
-          if (atBottom) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight })
+          const bytes = new Uint8Array(ev.data)
+          if (mobile) {
+            const scan = altTail + bytesToLatin1(bytes)
+            for (const m of scan.matchAll(/\x1b\[\?(?:47|1047|1048|1049)([hl])/g)) altActive = m[1] === 'h'
+            altTail = scan.slice(-7)
+          }
+          term.write(bytes)
         }
       }
       ws.onclose = () => { if (!closed) setStatus('closed') }
       ws.onerror = () => { if (!closed) setStatus('error') }
     }
-    requestAnimationFrame(() => { fit.fit(); connect(); if (mobile) setTimeout(() => { el.scrollTop = el.scrollHeight }, 300) })
+    requestAnimationFrame(() => { fit.fit(); connect() })
 
     const dataSub = term.onData(send)
     const ro = new ResizeObserver(() => {
       try {
         fit.fit()
         const d = fit.proposeDimensions()
-        if (d) {
-          const rows = mobile ? Math.max(d.rows, 120) : d.rows
-          if (mobile && (term.rows !== rows || term.cols !== d.cols)) term.resize(d.cols, rows)
-          if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols: d.cols, rows }))
-        }
+        if (d && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols: d.cols, rows: d.rows }))
       } catch {}
     })
     ro.observe(el)
     const focusSub = term.onFocus?.(() => ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'focus', focus: true })))
     const blurSub = term.onBlur?.(() => ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'focus', focus: false })))
 
-    // xterm's own touchmove handler is not scrolling reliably on iOS-style
-    // touch streams. Capture the gesture before it and drive the viewport
-    // directly; a small threshold preserves taps and long-press selection.
+    // Normal buffers scroll xterm's viewport. Alternate-screen agents (pi and
+    // other full-screen TUIs) instead receive their own PageUp/PageDown keys,
+    // which expose the program's history without needing terminal scrollback.
     let touchY = null
-    const touchStart = e => { touchY = e.touches[0]?.clientY ?? null }
+    const touchStart = e => { touchY = e.touches[0]?.clientY ?? null; swipeAccum = 0 }
     const touchMove = e => {
       const y = e.touches[0]?.clientY
-      const viewport = mobile ? el : el.querySelector('.xterm-viewport')
+      const viewport = el.querySelector('.xterm-viewport')
       if (touchY === null || y === undefined || !viewport) return
       const delta = touchY - y
       if (Math.abs(delta) < 2) return
-      viewport.scrollTop += delta
+      if (mobile && altActive && ws?.readyState === 1) {
+        swipeAccum += delta
+        if (Math.abs(swipeAccum) >= 50) {
+          send(swipeAccum < 0 ? '\x1b[5~' : '\x1b[6~')
+          swipeAccum = 0
+        }
+      } else viewport.scrollTop += delta
       touchY = y
       if (e.cancelable) e.preventDefault()
       e.stopPropagation()
@@ -224,7 +216,7 @@ export default function TerminalView({ terminal: t, tabName, focused = true, mob
           onKeyDown={e => { if (e.key === 'Escape') { setSearchOpen(false); termRef.current?.focus() } if (e.key === 'Enter') searchAddonRef.current?.findNext(e.currentTarget.value) }} />
         <button onClick={() => { setSearchOpen(false); termRef.current?.focus() }} style={{ background: 'none', border: 'none', color: 'var(--dim)' }}>×</button>
       </div>}
-      <div ref={containerRef} className={mobile ? 'terminal-scroll mobile-terminal-scroll' : 'terminal-scroll'} style={{ flex: 1, padding: 0, minHeight: 0, minWidth: 0, overflow: mobile ? 'hidden auto' : 'hidden' }}
+      <div ref={containerRef} className="terminal-scroll" style={{ flex: 1, padding: 0, minHeight: 0, minWidth: 0, overflow: 'hidden' }}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={e => { e.preventDefault(); setDragging(false); uploadFiles(e.dataTransfer.files) }}
@@ -258,11 +250,6 @@ function PaperclipIcon() {
 function bytesToLatin1(bytes) {
   let out = ''
   for (let i = 0; i < bytes.length; i += 4096) out += String.fromCharCode(...bytes.subarray(i, i + 4096))
-  return out
-}
-function latin1ToBytes(text) {
-  const out = new Uint8Array(text.length)
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i)
   return out
 }
 
